@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+# Local recordings and results; songs and sets stay out of this public repo.
+recordings/
