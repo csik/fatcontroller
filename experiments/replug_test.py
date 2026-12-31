@@ -1,7 +1,7 @@
 """What happens when devices are unplugged while the clock runs?
 
-Press Play on the FaderPort 8 to start the clock and Stop to finish. In
-between, unplug and reconnect things. The scribble strips show what the program
+Press Play on the FaderPort 8 to start the clock and Stop to finish. Pressing
+Play again restarts the M8 at the current bar. In between, unplug and reconnect things. The scribble strips show what the program
 thinks is going on. Fader 8 moves by itself, to keep the port busy. The other
 faders should return to where you left them when the FaderPort is reconnected.
 """
@@ -11,6 +11,7 @@ import glob
 import json
 import math
 import multiprocessing as mp
+import os
 import time
 from pathlib import Path
 
@@ -26,17 +27,23 @@ STEADY = 0.5   # A device has to stay this long before we use it
 PLAY, STOP = 0x5E, 0x5D
 
 
-def clock(bpm, conn):
-    """Keep time whether or not anything is connected. A device that joins late
-    comes in at the next bar."""
+def clock(bpm, rejoin, conn):
+    """Keep time whether or not anything is connected.
+
+    A device that comes back can rejoin in two ways, both in time with the bar:
+    'restart' sends it to the current song position, which on the M8 also
+    restarts tracks that were stopped in live mode. 'resume' only gives it the
+    clock again, so it carries on from where it stalled.
+    """
     interval = 60 / bpm / TICKS_PER_BEAT
     go_realtime(interval)
     port, join, playing, n, late = None, None, False, 0, 0
+    serial = lost_at = None
     tick = mido.Message('clock')
     try:
         while True:
             while conn.poll(None if not playing else 0):
-                command, name = conn.recv()
+                command, *details = conn.recv()
                 began = time.perf_counter()
                 if command == 'quit':
                     return
@@ -45,10 +52,14 @@ def clock(bpm, conn):
                     join = 'start'
                 elif command == 'attach':
                     # The device can vanish while we open it. Keep time regardless.
+                    name, serial = details
                     try:
                         port = mido.open_output(name)
-                        port.send(mido.Message('stop'))
-                        join = 'wait' if playing else None
+                        if playing and rejoin == 'resume' and lost_at is not None:
+                            join = 'resume'
+                        else:
+                            port.send(mido.Message('stop'))
+                            join = 'wait' if playing else None
                     except Exception as error:
                         port = None
                         conn.send(('failed', f'{type(error).__name__}: {error}'))
@@ -56,10 +67,23 @@ def clock(bpm, conn):
                 elif command == 'detach' and port:
                     port.close()
                     port = None
+                    if lost_at is None:
+                        lost_at = n
+                elif command == 'restart' and port:
+                    port.send(mido.Message('stop'))
+                    join = 'wait'
                 conn.send((command, (time.perf_counter() - began) * 1000))
             due = origin + n * interval
             late = max(late, wait_until(due) - due)
-            if port:
+            # Sending to a missing device gives no error, but its serial port goes
+            # at once. Noticing here tells us which tick it stalled on.
+            if port and serial and lost_at is None and not os.path.exists(serial):
+                lost_at = n
+                conn.send(('stalled', n))
+            if port and join == 'resume' and (n - lost_at) % TICKS_PER_BAR == 0:
+                conn.send(('resumed', (n - lost_at) // TICKS_PER_BAR))
+                join = lost_at = None
+            if port and join != 'resume' and (lost_at is None or join):
                 if join == 'start' and n == 0:
                     port.send(mido.Message('start'))
                     join = None
@@ -68,7 +92,7 @@ def clock(bpm, conn):
                     join = 'ready'
                 elif join == 'ready' and n % TICKS_PER_BAR == 0:
                     port.send(mido.Message('continue'))
-                    join = None
+                    join = lost_at = None
                     conn.send(('joined', n // TICKS_PER_BAR + 1))
                 port.send(tick)
             if n % TICKS_PER_BEAT == 0:
@@ -150,6 +174,8 @@ def main():
     p.add_argument('--fp8', default='PreSonus FP8')
     p.add_argument('--m8', default='M8')
     p.add_argument('--serial', default='/dev/cu.usbmodem*', help="the M8's serial port")
+    p.add_argument('--rejoin', choices=('restart', 'resume'), default='resume',
+                   help='how the M8 comes back. Play always restarts it.')
     p.add_argument('--bpm', type=float, default=120)
     p.add_argument('--minutes', type=float, default=30, help='give up after this long')
     p.add_argument('--log', type=Path, default=Path('recordings/replug.jsonl'))
@@ -176,7 +202,7 @@ def main():
 
     ctx = mp.get_context('spawn')
     conn, child = ctx.Pipe()
-    timekeeper = ctx.Process(target=clock, args=(a.bpm, child))
+    timekeeper = ctx.Process(target=clock, args=(a.bpm, a.rejoin, child))
     timekeeper.start()
     child.close()
 
@@ -225,8 +251,8 @@ def main():
                     elif device.name == 'FP8' and change == 'lost':
                         timed('FP8 closed', fp8.close)
                     elif device.name == 'M8' and change:
-                        conn.send(('attach', device.ports[1].display) if change == 'found'
-                                  else ('detach', None))
+                        conn.send(('attach', device.ports[1].display, (current[2] or [None])[0])
+                                  if change == 'found' else ('detach',))
                         fp8.show(1, 1, 'ready' if change == 'found' else 'LOST')
 
             if fp8.output:
@@ -241,10 +267,10 @@ def main():
                 msg = fp8.received.popleft()
                 if msg.type == 'pitchwheel' and msg.channel < 7:
                     fp8.faders[msg.channel] = msg.pitch
-                elif msg.type == 'note_on' and msg.velocity and msg.note == PLAY and not playing:
+                elif msg.type == 'note_on' and msg.velocity and msg.note == PLAY:
+                    log('restart pressed' if playing else 'play')
+                    conn.send(('restart' if playing else 'play',))
                     playing = True
-                    log('play')
-                    conn.send(('play', None))
                 elif msg.type == 'note_on' and msg.velocity and msg.note == STOP:
                     log('stop pressed')
                     return
@@ -264,6 +290,10 @@ def main():
                     devices[1].ready, devices[1].since = False, time.monotonic()
                 elif what == 'joined':
                     log('M8 joined', bar=value)
+                elif what == 'stalled':
+                    log('M8 stalled', tick=value)
+                elif what == 'resumed':
+                    log('M8 resumed', bars_missed=value)
                 else:
                     log(f'clock {what}', ms=round(value, 1))
             if not timekeeper.is_alive():
@@ -277,7 +307,7 @@ def main():
         log('summary', worst_clock_late_ms=round(worst, 2),
             faders=fp8.faders[:7])
         try:
-            conn.send(('quit', None))
+            conn.send(('quit',))
         except OSError:
             pass
         timekeeper.join(3)
