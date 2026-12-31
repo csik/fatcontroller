@@ -292,6 +292,14 @@ def main():
                     log('M8 joined', bar=value)
                 elif what == 'stalled':
                     log('M8 stalled', tick=value)
+                    # A quick replug can be over before the port list is checked,
+                    # with the same IDs as before. So always reconnect.
+                    m8 = devices[1]
+                    if m8.ready:
+                        m8.ready, m8.since = False, time.monotonic()
+                        log('lost', device='M8', noticed_by='serial')
+                        conn.send(('detach',))
+                        fp8.show(1, 1, 'LOST')
                 elif what == 'resumed':
                     log('M8 resumed', bars_missed=value)
                 else:
