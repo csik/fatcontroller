@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import mido
+import rtmidi
 
 import coremidi
 from clock_test import TICKS_PER_BEAT, go_realtime, wait_until
@@ -43,9 +44,15 @@ def clock(bpm, conn):
                     playing, n, origin = True, 0, time.perf_counter() + 0.1
                     join = 'start'
                 elif command == 'attach':
-                    port = mido.open_output(name)
-                    port.send(mido.Message('stop'))
-                    join = 'wait' if playing else None
+                    # The device can vanish while we open it. Keep time regardless.
+                    try:
+                        port = mido.open_output(name)
+                        port.send(mido.Message('stop'))
+                        join = 'wait' if playing else None
+                    except Exception as error:
+                        port = None
+                        conn.send(('failed', f'{type(error).__name__}: {error}'))
+                        continue
                 elif command == 'detach' and port:
                     port.close()
                     port = None
@@ -193,7 +200,9 @@ def main():
             if now >= next_poll:
                 next_poll = now + POLL
                 start = time.perf_counter()
-                mido.get_input_names()  # CoreMIDI only updates its list for new clients
+                # Making a client gets us an up to date list. Don't ask mido or
+                # rtmidi for names: they fail if a port vanishes meanwhile.
+                rtmidi.MidiIn().delete()
                 inputs, outputs = coremidi.inputs(), coremidi.outputs()
                 took = (time.perf_counter() - start) * 1000
                 current = (inputs, outputs, sorted(glob.glob(a.serial)))
@@ -250,6 +259,9 @@ def main():
                     fp8.show(3, 2, str(bar))
                     fp8.show(2, 1, 'late' if late > 1 else 'ok')
                     fp8.show(2, 2, f'{worst:.0f}ms')
+                elif what == 'failed':
+                    log('clock could not open the M8', error=value)
+                    devices[1].ready, devices[1].since = False, time.monotonic()
                 elif what == 'joined':
                     log('M8 joined', bar=value)
                 else:
