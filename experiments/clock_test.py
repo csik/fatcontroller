@@ -8,11 +8,13 @@ FaderPort 8 faders, and can record the device being clocked.
     clock_test.py --list                 list the MIDI ports
 """
 import argparse
+import ctypes
 import gc
 import json
 import math
 import multiprocessing as mp
 import statistics
+import sys
 import time
 from pathlib import Path
 
@@ -32,7 +34,36 @@ def wait_until(due):
     return now
 
 
-def clock(port_name, bpm, seconds, start_bar, ready, stop, results):
+def go_realtime(interval):
+    """Ask macOS to schedule this thread as it does audio threads. Each period
+    we need up to 2 ms of CPU, finished within 3 ms of waking."""
+    if sys.platform != 'darwin':
+        return False
+
+    class Timebase(ctypes.Structure):
+        _fields_ = [('numer', ctypes.c_uint32), ('denom', ctypes.c_uint32)]
+
+    class Policy(ctypes.Structure):
+        _fields_ = [('period', ctypes.c_uint32), ('computation', ctypes.c_uint32),
+                    ('constraint', ctypes.c_uint32), ('preemptible', ctypes.c_uint32)]
+
+    lib = ctypes.CDLL(None)
+    base = Timebase()
+    lib.mach_timebase_info(ctypes.byref(base))
+    ticks = lambda s: int(s * 1e9 * base.denom / base.numer)
+    lib.pthread_self.restype = ctypes.c_void_p
+    lib.pthread_mach_thread_np.argtypes = [ctypes.c_void_p]
+    lib.pthread_mach_thread_np.restype = ctypes.c_uint32
+    lib.thread_policy_set.argtypes = [ctypes.c_uint32, ctypes.c_int,
+                                      ctypes.POINTER(Policy), ctypes.c_uint32]
+    thread = lib.pthread_mach_thread_np(lib.pthread_self())
+    policy = Policy(ticks(interval), ticks(.002), ticks(.003), 1)
+    THREAD_TIME_CONSTRAINT_POLICY = 2
+    return lib.thread_policy_set(thread, THREAD_TIME_CONSTRAINT_POLICY,
+                                 ctypes.byref(policy), 4) == 0
+
+
+def clock(port_name, bpm, seconds, start_bar, realtime, ready, stop, results):
     """Send a clock, scheduled from the start time so errors can't add up."""
     port = mido.open_output(port_name) if port_name else None
     send = port.send if port else lambda msg: None
@@ -40,6 +71,7 @@ def clock(port_name, bpm, seconds, start_bar, ready, stop, results):
     tick = mido.Message('clock')
     late, sending = [], []
     gc.disable()
+    is_realtime = realtime and go_realtime(interval)
     try:
         if start_bar > 1:
             send(mido.Message('songpos', pos=(start_bar - 1) * 16))
@@ -63,7 +95,7 @@ def clock(port_name, bpm, seconds, start_bar, ready, stop, results):
         if port:
             port.send(mido.Message('stop'))
             port.close()
-        results.put((late, sending))
+        results.put((late, sending, is_realtime))
 
 
 def summary(values):
@@ -87,6 +119,8 @@ def main():
     p.add_argument('--bpm', type=float, default=120)
     p.add_argument('--seconds', type=float, default=30)
     p.add_argument('--start-bar', type=int, default=1)
+    p.add_argument('--no-realtime', action='store_true',
+                   help='use normal scheduling, for comparison')
     p.add_argument('--record', metavar='DEVICE', help='audio input to record, e.g. M8')
     p.add_argument('--out', type=Path, help='folder for the recording and results')
     a = p.parse_args()
@@ -99,7 +133,7 @@ def main():
     ctx = mp.get_context('spawn')
     ready, stop, results = ctx.Event(), ctx.Event(), ctx.Queue()
     proc = ctx.Process(target=clock, args=(a.port, a.bpm, a.seconds, a.start_bar,
-                                           ready, stop, results))
+                                           not a.no_realtime, ready, stop, results))
     faders = mido.open_output(a.faders) if a.faders else None
     stream, blocks, overflows = None, [], []
     if a.record:
@@ -143,11 +177,16 @@ def main():
             stream.stop()
             stream.close()
 
-    late, sending = data
+    late, sending, is_realtime = data
+    worst = sorted(range(len(late)), key=lambda i: -late[i])[:5]
+    interval = 60 / a.bpm / TICKS_PER_BEAT
     report = {'bpm': a.bpm, 'ticks': len(late), 'port': a.port, 'faders': bool(faders),
+              'realtime': is_realtime,
               'late_ms': summary(late), 'send_ms': summary(sending),
               'late_over_1ms': sum(v > .001 for v in late),
-              'jitter_sd_ms': round(statistics.pstdev(late) * 1000, 4)}
+              'jitter_sd_ms': round(statistics.pstdev(late) * 1000, 4),
+              'worst': [f'{late[i] * 1000:.2f} ms late at {i * interval:.2f} s'
+                        for i in worst]}
     if stream:
         report |= {'samplerate': stream.samplerate, 'audio_problems': len(overflows)}
     print(json.dumps(report, indent=2))
