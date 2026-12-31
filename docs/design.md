@@ -35,8 +35,13 @@ cue sheets all use it, so they can't disagree.
 
 ## Decisions
 
-- **fatcontroller leads the tempo.** The clock runs in its own process so that a
-  plugin or audio crash can't stop it.
+- **fatcontroller leads the tempo.** There is one shared timeline, and each device
+  has its own process that follows it. Opening, closing or listing ports can
+  block for 2 seconds when a device is unplugged, so one device's trouble must
+  never hold up another, and the watcher needs its own process too.
+- **Devices rejoin according to their mode.** An M8 in live mode resumes from
+  where it stalled, keeping the performer's choice of tracks. In song playback it
+  jumps to the current position. If the mode is unknown, it resumes.
 - **Audio is a control source at first.** Performance sound does not pass
   through fatcontroller.
 - **Patches are text files**, checked before loading. Custom transforms are

@@ -28,7 +28,11 @@ PLAY, STOP = 0x5E, 0x5D
 
 
 def clock(bpm, rejoin, conn):
-    """Keep time whether or not anything is connected.
+    """Clock one device, following a timeline shared by all of them.
+
+    Opening and closing ports can block for 2 seconds while macOS deals with an
+    unplugged device. So each device needs its own process, which only has to
+    know when the timeline started.
 
     A device that comes back can rejoin in two ways, both in time with the bar:
     'restart' sends it to the current song position, which on the M8 also
@@ -48,7 +52,7 @@ def clock(bpm, rejoin, conn):
                 if command == 'quit':
                     return
                 if command == 'play':
-                    playing, n, origin = True, 0, time.perf_counter() + 0.1
+                    playing, n, origin = True, 0, details[0]
                     join = 'start'
                 elif command == 'attach':
                     # The device can vanish while we open it. Keep time regardless.
@@ -73,6 +77,9 @@ def clock(bpm, rejoin, conn):
                     port.send(mido.Message('stop'))
                     join = 'wait'
                 conn.send((command, (time.perf_counter() - began) * 1000))
+            behind = int((time.perf_counter() - origin) / interval)
+            if not port and behind > n:
+                n = behind  # We were held up, but nobody missed these ticks
             due = origin + n * interval
             late = max(late, wait_until(due) - due)
             # Sending to a missing device gives no error, but its serial port goes
@@ -96,7 +103,7 @@ def clock(bpm, rejoin, conn):
                     conn.send(('joined', n // TICKS_PER_BAR + 1))
                 port.send(tick)
             if n % TICKS_PER_BEAT == 0:
-                conn.send(('beat', (n // TICKS_PER_BAR + 1, late * 1000)))
+                conn.send(('late', late * 1000))
                 late = 0
             n += 1
     except (EOFError, BrokenPipeError, KeyboardInterrupt):
@@ -104,6 +111,22 @@ def clock(bpm, rejoin, conn):
     finally:
         if port:
             port.send(mido.Message('stop'))
+
+
+def watch(serial, conn):
+    """Report what is connected. macOS can take 2 seconds to answer just after a
+    device is unplugged, so nothing else should have to wait for this."""
+    try:
+        while True:
+            began = time.monotonic()
+            # Making a client gets us an up to date list. Don't ask mido or
+            # rtmidi for names: they fail if a port vanishes meanwhile.
+            rtmidi.MidiIn().delete()
+            ports = coremidi.inputs(), coremidi.outputs()
+            conn.send((began, time.monotonic() - began, *ports, sorted(glob.glob(serial))))
+            time.sleep(POLL)
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass
 
 
 class Watched:
@@ -114,8 +137,9 @@ class Watched:
         self.name, self.port_name = name, port_name
         self.ports, self.since, self.ready = None, None, False
 
-    def check(self, inputs, outputs, now):
-        """Returns 'found' or 'lost' when that changes."""
+    def check(self, inputs, outputs, now, complete=True):
+        """Returns 'found' or 'lost' when that changes. `now` is when we began to
+        look, so that old news can't make a lost device look ready."""
         found = [next((p for p in ports if p.name == self.port_name), None)
                  for ports in (inputs, outputs)]
         if None in found:
@@ -125,7 +149,7 @@ class Watched:
             if self.ready:
                 self.ready = False
                 return 'lost'
-        if found and not self.ready and now - self.since >= STEADY:
+        if found and complete and not self.ready and now - self.since >= STEADY:
             self.ready = True
             return 'found'
 
@@ -205,10 +229,15 @@ def main():
     timekeeper = ctx.Process(target=clock, args=(a.bpm, a.rejoin, child))
     timekeeper.start()
     child.close()
+    news, reporter = ctx.Pipe(duplex=False)
+    watcher = ctx.Process(target=watch, args=(a.serial, reporter), daemon=True)
+    watcher.start()
+    reporter.close()
 
     fp8 = FP8()
     devices = [Watched('FP8', a.fp8), Watched('M8', a.m8)]
-    seen, playing, worst, next_poll, next_alive = None, False, 0, 0, 0
+    seen, playing, worst, next_alive, has_serial = None, False, 0, 0, False
+    last_loop, worst_gap = time.monotonic(), 0
     slept = time.time() - time.monotonic()
     for strip, title in enumerate(('FP8', 'M8', 'Clock', 'Bar')):
         fp8.show(strip, 0, title)
@@ -223,23 +252,26 @@ def main():
                 log('computer slept', seconds=round(offset - slept, 1))
             slept = offset
 
-            if now >= next_poll:
-                next_poll = now + POLL
-                start = time.perf_counter()
-                # Making a client gets us an up to date list. Don't ask mido or
-                # rtmidi for names: they fail if a port vanishes meanwhile.
-                rtmidi.MidiIn().delete()
-                inputs, outputs = coremidi.inputs(), coremidi.outputs()
-                took = (time.perf_counter() - start) * 1000
-                current = (inputs, outputs, sorted(glob.glob(a.serial)))
+            # Everything else here stands in for the rest of the band.
+            gap = (now - last_loop) * 1000
+            if playing:
+                worst_gap = max(worst_gap, gap)
+            if gap > 60:
+                log('FP8 loop held up', ms=round(gap))
+            last_loop = now
+
+            while news.poll():
+                looked, took, inputs, outputs, serial = news.recv()
+                current = (inputs, outputs, serial)
                 if current != seen:
                     log('ports', inputs=[(p.display, p.uid, p.ref) for p in inputs],
                         outputs=[(p.display, p.uid, p.ref) for p in outputs],
-                        serial=current[2],
-                        poll_ms=round(took, 1))
+                        serial=serial, poll_ms=round(took * 1000, 1))
                     seen = current
+                has_serial = has_serial or bool(serial)
                 for device in devices:
-                    change = device.check(inputs, outputs, now)
+                    complete = device.name != 'M8' or bool(serial) or not has_serial
+                    change = device.check(inputs, outputs, looked, complete)
                     if change:
                         log(change, device=device.name)
                     if device.name == 'FP8' and change == 'found':
@@ -255,6 +287,8 @@ def main():
                                   if change == 'found' else ('detach',))
                         fp8.show(1, 1, 'ready' if change == 'found' else 'LOST')
 
+            if playing:
+                fp8.show(3, 2, str(max(0, int((time.perf_counter() - origin) * a.bpm / 240)) + 1))
             if fp8.output:
                 if now >= next_alive:
                     next_alive = now + 1
@@ -269,7 +303,11 @@ def main():
                     fp8.faders[msg.channel] = msg.pitch
                 elif msg.type == 'note_on' and msg.velocity and msg.note == PLAY:
                     log('restart pressed' if playing else 'play')
-                    conn.send(('restart' if playing else 'play',))
+                    if playing:
+                        conn.send(('restart',))
+                    else:
+                        origin = time.perf_counter() + 0.1
+                        conn.send(('play', origin))
                     playing = True
                 elif msg.type == 'note_on' and msg.velocity and msg.note == STOP:
                     log('stop pressed')
@@ -277,12 +315,10 @@ def main():
 
             while conn.poll():
                 what, value = conn.recv()
-                if what == 'beat':
-                    bar, late = value
-                    worst = max(worst, late)
+                if what == 'late':
+                    late, worst = value, max(worst, value)
                     if late > 1:
-                        log('clock late', ms=round(late, 2), bar=bar)
-                    fp8.show(3, 2, str(bar))
+                        log('M8 clock late', ms=round(late, 2))
                     fp8.show(2, 1, 'late' if late > 1 else 'ok')
                     fp8.show(2, 2, f'{worst:.0f}ms')
                 elif what == 'failed':
@@ -307,18 +343,23 @@ def main():
             if not timekeeper.is_alive():
                 log('clock died')
                 return
+            if not watcher.is_alive():
+                log('watcher died')
+                return
             time.sleep(0.02)
         log('time is up')
     except (KeyboardInterrupt, EOFError):
         log('interrupted')
     finally:
-        log('summary', worst_clock_late_ms=round(worst, 2),
+        log('summary', worst_m8_clock_late_ms=round(worst, 2),
+            worst_fp8_loop_ms=round(worst_gap, 1),
             faders=fp8.faders[:7])
         try:
             conn.send(('quit',))
         except OSError:
             pass
         timekeeper.join(3)
+        watcher.terminate()
         fp8.show(2, 1, 'done')
         fp8.close()
 
