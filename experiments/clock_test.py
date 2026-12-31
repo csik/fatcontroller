@@ -173,7 +173,7 @@ def main():
                 faders.send(mido.Message('pitchwheel', channel=ch, pitch=-8192))
             faders.close()
         if stream:
-            time.sleep(0.5)
+            time.sleep(2)  # Long enough to hear whether it stopped
             stream.stop()
             stream.close()
 
