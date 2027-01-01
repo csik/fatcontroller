@@ -49,3 +49,15 @@ def test_list_and_words_share_a_strip(desk):
     desk.output.sent.clear()
     desk.strip('fader.8', Strip('m8', 'FAD', '81', .51))
     assert desk.output.texts() == [(7, 2, 0, '81')]
+
+
+def test_missed_messages_are_repeated(desk):
+    desk.strip('fader.4', Strip('m8', 'VOL', 'FF', 1, (0, 127, 40)))
+    desk.light('track', (127, 127, 127))
+    desk.light('track', None)
+    desk.output.sent.clear()
+    for _ in range(8):
+        desk.idle(0)
+    assert (3, 1, 0, 'VOL') in desk.output.texts()
+    notes = [(m.channel, m.note, m.velocity) for m in desk.output.sent if m.type == 'note_on']
+    assert notes == [(1, 0x1B, 0), (2, 0x1B, 127), (3, 0x1B, 40), (0, 0x1B, 127), (0, 0x28, 0)]

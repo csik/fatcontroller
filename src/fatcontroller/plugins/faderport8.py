@@ -3,6 +3,9 @@
 It doesn't report its own motors moving, so everything a fader sends was done by
 hand. It does expect its host to confirm where a fader was left, and to say
 something every second.
+
+It can miss a message when many arrive at once, as when a scene changes. So we
+keep repeating what each strip and light should show, a little at a time.
 """
 import mido
 
@@ -56,6 +59,9 @@ class FaderPort8(Device):
         self.pitch = {}
         self.layout = {}
         self.strips = {}
+        self.lit = {}
+        self.used = set()  # Buttons we have lit at some time
+        self.repeat = 0  # The strip whose turn it is
         self.next_alive = 0
 
     def find(self, hardware):
@@ -67,6 +73,7 @@ class FaderPort8(Device):
         source, target = connection
         self.layout.clear()
         self.strips.clear()
+        self.lit.clear()
         self.output = mido.open_output(target.display)
         self.idle(0)
         self.blank()
@@ -95,6 +102,23 @@ class FaderPort8(Device):
         if now >= self.next_alive:
             self.next_alive = now + 1
             self.tell('polytouch', note=0, value=0)
+        self.repeat_one()
+
+    def repeat_one(self):
+        i = self.repeat = (self.repeat + 1) % 8
+        if i in self.strips:
+            for line, (text, flags) in self.lines(self.strips[i]).items():
+                self.write(i, line, text, flags)
+            self.light(f'select.{i + 1}', self.strips[i].color)
+        if i == 0:
+            for name, color in list(self.lit.items()):
+                if color and not name.startswith('select.'):
+                    self.light(name, color)
+                elif name in self.used:
+                    self.light(name, None)
+
+    def write(self, i, line, text, flags):
+        self.sysex(0x12, i, line, flags, *text.encode('ascii', 'replace'))
 
     def tell(self, kind, **details):
         if self.output:
@@ -142,7 +166,7 @@ class FaderPort8(Device):
         old = self.lines(before) if before else {}
         for line, (text, flags) in self.lines(strip).items():
             if old.get(line, ('', 0)) != (text, flags):
-                self.sysex(0x12, i, line, flags, *text.encode('ascii', 'replace'))
+                self.write(i, line, text, flags)
         if before and (before.bar is None) != (strip.bar is None):
             self.tell('control_change', control=0x38 + i,
                       value=BAR_OFF if strip.bar is None else BAR_FILL)
@@ -161,6 +185,9 @@ class FaderPort8(Device):
 
     def light(self, port_id, color):
         note = BUTTONS[port_id]
+        self.lit[port_id] = color
+        if color:
+            self.used.add(port_id)
         if color and port_id.partition('.')[0] in COLORED:
             for channel, amount in enumerate(color, 1):
                 self.tell('note_on', channel=channel, note=note, velocity=amount)
