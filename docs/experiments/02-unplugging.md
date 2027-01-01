@@ -37,9 +37,9 @@ judged the sound. Times are from the log.
 
 ## A long run
 
-The M8's clock then ran from 18:51 to 19:42 with no tick over 1 ms late, other
-than while the M8 was unplugged. In the last 15 minutes the ordinary loop that
-drives the FP8 was held up 75 times by more than 100 ms, and once by 287 ms. The
+The M8's clock ran for 42 minutes, from 19:01 to 19:42, with no tick over 1 ms late, other
+than while the M8 was unplugged. From 19:30 the ordinary loop that drives the
+FP8 was held up 75 times by more than 60 ms, and once by 287 ms. The
 Mac was busy at the time (15 minute load average 9), which is the likely cause
 but is not proven. So real-time priority is needed for anything a performer
 touches, not only for the clock.
