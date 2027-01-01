@@ -63,8 +63,9 @@ looked up whenever a scene starts using them, and the controls wait until then.
 
 Changing scenes never changes the sound. A motorized fader moves to show its new
 target's value, or its first target's if it has several. The others follow when
-it is next moved, which can be a jump. A control without a motor, or one being
-touched, does nothing until it reaches that value.
+it is next moved, which can be a jump. A control without a motor does nothing until it
+reaches that value. A motorized one that is being held changes the value from
+where it was, and moves to the right place when let go.
 
 ## Chooser
 

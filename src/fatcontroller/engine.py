@@ -5,8 +5,11 @@ It knows nothing about hardware or time: it is told what happened, and calls
 
 - Values belong to targets. When a fader gets a new job, it moves to show its
   new target's value. With several targets, it shows the first.
-- A control without a motor, or one being touched, can't be moved. It does
-  nothing until it reaches the target's value, so the sound never jumps.
+- A control without a motor can't be moved. It does nothing until it reaches the
+  target's value, so the sound never jumps.
+- Nor can a motorized one while it is held. But that always responds: it changes
+  the value from where it was, scaled so that both ends can still be reached. Its
+  motor puts it in the right place when it is let go.
 - If a target's value isn't known yet, the control takes over at once.
 - Some targets can tell us their value. When a control is given one, we ask, and
   the control does nothing until the answer comes.
@@ -14,6 +17,7 @@ It knows nothing about hardware or time: it is told what happened, and calls
 from .patch import Action, Address, Patch, Route
 
 CLOSE = 0.02  # Near enough for a control to pick up a value
+CAUGHT = 0.05  # Further than this from where we sent it, a fader was caught on its way
 
 
 class Engine:
@@ -31,6 +35,7 @@ class Engine:
         self.values: dict[Address, float] = dict(patch.values)
         self.position: dict[Address, float] = {}
         self.touched: set[Address] = set()
+        self.grabbed: set[Address] = set()  # Touched, but not moved yet
         self.waiting: dict[Address, float] = {}  # Where each must reach to take over
         self.next_cue = 0
         self.frozen = False
@@ -67,8 +72,19 @@ class Engine:
         routes = [r for r in self.routes(source) if not isinstance(r.target, Action)]
         if any(r.target in self.pending for r in routes):
             return
+        if source in self.grabbed:
+            self.grabbed.discard(source)
+            if before is not None and abs(x - before) > CAUGHT:
+                self.waiting.setdefault(source, before)
+                before = x
         goal = self.waiting.get(source)
-        if goal is not None:
+        if goal is not None and self.patch.port(source).motorized:
+            hand, x = x, self.nudge(goal, before, x)
+            if abs(hand - x) < 0.005:
+                del self.waiting[source]
+            else:
+                self.waiting[source] = x
+        elif goal is not None:
             passed = before is not None and min(before, x) <= goal <= max(before, x)
             if not passed and abs(x - goal) > CLOSE:
                 return
@@ -76,6 +92,15 @@ class Engine:
         for route in routes:
             if route.target not in self.off:
                 self.assign(route.target, route.forward(x), by=source)
+
+    @staticmethod
+    def nudge(value: float, before: float | None, x: float) -> float:
+        """Move a value the way a control went, as far in proportion to the room left."""
+        if before is None or x == before:
+            return value
+        if x > before:
+            return value + (1 - value) * (x - before) / (1 - before)
+        return value * x / before
 
     def button(self, source: Address, pressed: bool):
         self.hold(source, pressed)
@@ -126,8 +151,11 @@ class Engine:
     def touch(self, source: Address, touching: bool):
         if touching:
             self.touched.add(source)
+            if self.patch.port(source).motorized:
+                self.grabbed.add(source)
         else:
             self.touched.discard(source)
+            self.grabbed.discard(source)
             if source in self.waiting:
                 self.show(source)
 

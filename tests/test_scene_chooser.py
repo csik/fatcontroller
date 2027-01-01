@@ -150,10 +150,35 @@ def test_fader_does_something_else_while_a_button_is_down():
     e.touch(F1, True)
     sent.clear()
     e.button(other, False)                  # Let go of the button before the fader
-    e.control(F1, .81)
-    assert sent == [] and describe.strips(e)[F1].big == 'FAD'
-    e.touch(F1, False)
-    assert sent == [(F1, .2)]
+    e.control(F1, .85)                      # A quarter of the way to the top
+    assert sent == [(('m8', 'cutoff.1'), pytest.approx(.4))]
+    e.control(F1, 0)                        # The ends can be reached
+    assert sent[-1] == (('m8', 'cutoff.1'), 0)
+    e.control(F1, .5)
+    assert sent[-1] == (('m8', 'cutoff.1'), .5)
+
+
+def test_held_fader_goes_to_the_true_value_when_let_go(rig):
+    rig.touch(F1, True)
+    rig.control(F1, .51)
+    rig.load('FAD')
+    rig.learned(('m8', 'cutoff.1'), .2)
+    rig.sent.clear()
+    rig.control(F1, .255)
+    assert rig.sent == [(('m8', 'cutoff.1'), pytest.approx(.1))]
+    rig.touch(F1, False)
+    assert rig.sent[-1] == (F1, pytest.approx(.1))
+
+
+def test_catching_a_fader_while_its_motor_moves_does_not_jump(rig):
+    rig.load('FAD')
+    rig.learned(('m8', 'cutoff.1'), .9)     # It sets off from .5
+    rig.sent.clear()
+    rig.touch(F1, True)
+    rig.control(F1, .6)                     # Caught on its way
+    assert rig.sent == [(('m8', 'cutoff.1'), .9)]
+    rig.control(F1, .3)
+    assert rig.sent[-1] == (('m8', 'cutoff.1'), pytest.approx(.45))
 
 
 def test_while_needs_a_button():

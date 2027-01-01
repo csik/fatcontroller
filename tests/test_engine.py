@@ -108,16 +108,19 @@ def test_moving_a_fader_makes_a_knob_with_the_same_job_wait(rig):
     assert rig.take() == []
 
 
-def test_fader_held_during_a_change_waits_then_moves_when_released(rig):
+def test_fader_held_during_a_change_nudges_then_moves_when_released(rig):
     e = rig.engine
     e.control(FADER, .8)
     e.touch(FADER, True)
+    e.control(FADER, .8)
     rig.take()
     e.at_bar(33)
-    e.control(FADER, .75)
     assert rig.take() == []               # No fighting the hand, and no jump
+    e.control(FADER, .76)                 # A twentieth of the way down
+    value = pytest.approx(.5 * .95)
+    assert (('synth', 'cutoff'), value) in rig.take()
     e.touch(FADER, False)
-    assert rig.take() == [(FADER, .5)]
+    assert rig.take() == [(FADER, value)]
 
 
 def test_buttons(rig):
