@@ -255,7 +255,7 @@ def main():
     if not a.no_realtime:
         go_realtime(0.02)
     last_loop, worst_gap = time.monotonic(), 0
-    slept, asleep = time.time() - time.monotonic(), None
+    slept, asleep = time.time() - time.monotonic(), False
 
     def lose(device, noticed_by):
         """Let go of a device that may look connected but isn't to be trusted."""
@@ -295,17 +295,15 @@ def main():
                 state = power_news.recv()
                 log(f'power: {state}')
                 if state == 'sleeping':
-                    asleep = now
+                    asleep = True
                     for device in devices:
                         lose(device, 'sleep')
                 elif state == 'awake':
                     # Devices can forget everything while suspended, without ever
                     # seeming to leave. So set them all up again.
-                    asleep = None
+                    asleep = False
                     for device in devices:
                         lose(device, 'wake')
-            if asleep and now - asleep > 60:
-                asleep = None  # Awake this long, so we must have missed the news
 
             while news.poll():
                 looked, took, inputs, outputs, serial = news.recv()
@@ -368,7 +366,7 @@ def main():
                     if late > 1:
                         log('M8 clock late', ms=round(late, 2))
                     fp8.show(2, 1, 'late' if late > 1 else 'ok')
-                    fp8.show(2, 2, f'{worst:.0f}ms')
+                    fp8.show(2, 2, f'{worst:.0f}ms' if worst < 100 else f'{worst / 1000:.1f}s')
                 elif what == 'failed':
                     log('clock could not open the M8', error=value)
                     devices[1].ready, devices[1].since = False, time.monotonic()

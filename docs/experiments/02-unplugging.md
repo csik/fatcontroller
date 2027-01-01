@@ -1,10 +1,9 @@
 # 2. What happens when devices are unplugged?
 
-**Single unplugs of the FP8 and M8 recover without a restart, including quick
-M8 ones, and no longer affect other devices.** Losing everything at once and
-computer sleep are still to be tested.
+**Everything recovered without a restart, once the problems below were fixed,**
+and one device's trouble no longer affects the others.
 
-2026-12-31, the same Mac as [experiment 1](01-clock.md), FaderPort 8 and M8 over
+2026-12-31 and 2027-01-01, the same Mac as [experiment 1](01-clock.md), FaderPort 8 and M8 over
 USB, with `experiments/replug_test.py`. The performer pulled the cables and
 judged the sound. Times are from the log.
 
@@ -17,7 +16,10 @@ judged the sound. Times are from the log.
 | M8 rejoins with clock only, at the same point in the bar | In time, keeping the live mode tracks |
 | M8 cable pulled and pushed straight back | Recovers, after the fixes below |
 | M8 unplugged, effect on the FP8 | None, after the fixes below |
-| FP8 cable pulled and pushed straight back | Recovers, but it was never gone for less than about 4 s |
+| FP8 cable pulled and pushed straight back | Recovers. It was gone for about 0.5 s and 1.5 s |
+| Both unplugged, FP8 reconnected first | Both recover. The timeline carries on with nothing connected |
+| Mac woken 1 s after being put to sleep | Both recover. The M8 resumes about 5 s later |
+| Lid closed, with 58 s of full sleep | Both recover |
 
 ## Failures we found, and what they mean
 
@@ -35,6 +37,18 @@ judged the sound. Times are from the log.
 5. **The M8's serial port vanishes about 2 s before its MIDI ports.** That tells
    us which tick it stalled on, which is what lets it resume in time.
 
+6. **Sleep can silence devices without them seeming to leave.** When the Mac was
+   woken soon after being put to sleep, both devices stopped and the FP8 lost its
+   text, but no port disappeared and the clock never paused. The program now
+   listens for macOS's sleep and wake messages and sets everything up again.
+7. **Don't guess that the computer is awake.** A fallback timer reconnected the
+   devices 13 s before the lid was opened. It has been removed. Wake messages
+   arrived every time.
+
+One fault is unexplained: once, on the first start after the Mac had slept, the
+FP8's buttons worked but fader 8 did not move until the FP8 was replugged. It did
+not happen again.
+
 ## A long run
 
 The M8's clock ran for 42 minutes, from 19:01 to 19:42, with no tick over 1 ms late, other
@@ -50,7 +64,7 @@ priority as a precaution, which has not been shown to help.
 
 ## Still to do
 
-- Unplug everything at once, and reconnect in another order and to other ports.
-- Sleep and wake the computer.
-- A very quick FP8 replug. It has no serial port to give it away.
+- Reconnect to different USB ports, and through a hub.
+- Watch for the one-way FP8 connection described above.
 - Read the M8's mode from its screen, to choose how it rejoins.
+- Stop the computer going to sleep by itself during a show.
