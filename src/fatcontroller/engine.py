@@ -1,7 +1,7 @@
 """Works out what should happen when something moves, or a scene changes.
 
 It knows nothing about hardware or time: it is told what happened, and calls
-`send(address, value)` and `panic()`. That makes every rule here testable.
+`send(address, value)`, `panic()` and `transport('play' or 'stop')`. That makes every rule here testable.
 
 - Values belong to targets. When a fader gets a new job, it moves to show its
   new target's value. With several targets, it shows the first.
@@ -15,8 +15,9 @@ CLOSE = 0.02  # Near enough for a control to pick up a value
 
 
 class Engine:
-    def __init__(self, patch: Patch, send, panic=lambda: None):
-        self.patch, self.send, self.send_panic = patch, send, panic
+    def __init__(self, patch: Patch, send, panic=lambda: None, transport=lambda verb: None):
+        self.patch, self.send = patch, send
+        self.send_panic, self.transport = panic, transport
         self.stack = [patch.start]
         self.values: dict[Address, float] = dict(patch.values)
         self.position: dict[Address, float] = {}
@@ -88,6 +89,8 @@ class Engine:
             self.frozen = not self.frozen
         elif action.verb == 'panic':
             self.send_panic()
+        elif action.verb in ('play', 'stop'):
+            self.transport(action.verb)
         else:
             self.change([action])
 

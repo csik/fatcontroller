@@ -43,7 +43,7 @@ target can have transforms after `|`, done from left to right:
 - `steps 4` jumps between evenly spaced values
 
 Buttons can also do actions: `push`, `pop`, `toggle` or `switch to` a scene,
-`next cue`, `freeze` (stop automatic cues) and `panic`.
+`play`, `stop`, `next cue`, `freeze` (stop automatic cues) and `panic`.
 
 ## Scenes
 

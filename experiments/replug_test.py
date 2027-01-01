@@ -18,9 +18,10 @@ from pathlib import Path
 import mido
 import rtmidi
 
-import coremidi
-import macpower
-from clock_test import TICKS_PER_BEAT, go_realtime, wait_until
+from clock_test import TICKS_PER_BEAT
+from fatcontroller.macos import coremidi
+from fatcontroller.macos import power as macpower
+from fatcontroller.realtime import go_realtime, wait_until
 
 TICKS_PER_BAR = TICKS_PER_BEAT * 4
 POLL = 0.25    # Seconds between checks for devices

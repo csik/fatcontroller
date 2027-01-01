@@ -1,8 +1,13 @@
 """Pretend devices, for trying patches and for tests."""
-from .device import DeviceInfo, Kind, Port
+from .device import Device, DeviceInfo, Kind, Port
 
 
-class FakeController:
+class _Fake(Device):
+    def find(self, hardware):
+        return 'always here'
+
+
+class FakeController(_Fake):
     info = DeviceInfo(
         name='Fake controller',
         description='Eight motorized faders and eight buttons.',
@@ -12,7 +17,7 @@ class FakeController:
                 for i in range(1, 9)))
 
 
-class FakeKnobs:
+class FakeKnobs(_Fake):
     info = DeviceInfo(
         name='Fake knobs',
         description='Four knobs without motors.',
@@ -20,7 +25,7 @@ class FakeKnobs:
         quirks=('Knobs must be turned to the current value before they take over.',))
 
 
-class FakeSynth:
+class FakeSynth(_Fake):
     info = DeviceInfo(
         name='Fake synth',
         description='Volume, cutoff and resonance.',

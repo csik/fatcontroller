@@ -54,6 +54,7 @@ class Patch:
     title: str = ''
     bpm: float = 120
     devices: dict[str, DeviceInfo] = field(default_factory=dict)
+    plugins: dict[str, str] = field(default_factory=dict)
     optional: set[str] = field(default_factory=set)
     names: dict[str, Address] = field(default_factory=dict)
     values: dict[Address, float] = field(default_factory=dict)
@@ -104,7 +105,7 @@ _Loader.add_constructor('tag:yaml.org,2002:map', _mapping)
 
 _SECTIONS = ('title', 'bpm', 'devices', 'names', 'values', 'scenes', 'start', 'cues')
 _SCENE_VERBS = ('push', 'pop', 'toggle', 'switch to')
-_PLAIN_VERBS = ('next cue', 'freeze', 'panic')
+_PLAIN_VERBS = ('play', 'stop', 'next cue', 'freeze', 'panic')
 
 
 def load(path: str | Path, plugins: dict[str, DeviceInfo]) -> Patch:
@@ -189,6 +190,7 @@ class _Checker:
                                      f'Installed: {", ".join(sorted(self.plugins))}')
             else:
                 self.result.devices[str(name)] = self.plugins[plugin]
+                self.result.plugins[str(name)] = str(plugin)
                 optional = options.get('optional', 'no')
                 if optional not in ('yes', 'no', 'true', 'false'):
                     self.problem(optional, 'optional should be yes or no')
