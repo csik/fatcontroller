@@ -19,6 +19,7 @@ import mido
 import rtmidi
 
 import coremidi
+import macpower
 from clock_test import TICKS_PER_BEAT, go_realtime, wait_until
 
 TICKS_PER_BAR = TICKS_PER_BEAT * 4
@@ -125,6 +126,13 @@ def watch(serial, conn):
             ports = coremidi.inputs(), coremidi.outputs()
             conn.send((began, time.monotonic() - began, *ports, sorted(glob.glob(serial))))
             time.sleep(POLL)
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass
+
+
+def power(conn):
+    try:
+        macpower.listen(conn.send)
     except (BrokenPipeError, KeyboardInterrupt):
         pass
 
@@ -236,6 +244,10 @@ def main():
     watcher = ctx.Process(target=watch, args=(a.serial, reporter), daemon=True)
     watcher.start()
     reporter.close()
+    power_news, reporter = ctx.Pipe(duplex=False)
+    sleeper = ctx.Process(target=power, args=(reporter,), daemon=True)
+    sleeper.start()
+    reporter.close()
 
     fp8 = FP8()
     devices = [Watched('FP8', a.fp8), Watched('M8', a.m8)]
@@ -243,7 +255,21 @@ def main():
     if not a.no_realtime:
         go_realtime(0.02)
     last_loop, worst_gap = time.monotonic(), 0
-    slept = time.time() - time.monotonic()
+    slept, asleep = time.time() - time.monotonic(), None
+
+    def lose(device, noticed_by):
+        """Let go of a device that may look connected but isn't to be trusted."""
+        device.since = time.monotonic()
+        if not device.ready:
+            return
+        device.ready = False
+        log('lost', device=device.name, noticed_by=noticed_by)
+        if device.name == 'FP8':
+            timed('FP8 closed', fp8.close)
+        else:
+            conn.send(('detach',))
+            fp8.show(1, 1, 'LOST')
+
     for strip, title in enumerate(('FP8', 'M8', 'Clock', 'Bar')):
         fp8.show(strip, 0, title)
     fp8.show(1, 1, 'LOST')
@@ -265,6 +291,22 @@ def main():
                 log('FP8 loop held up', ms=round(gap))
             last_loop = now
 
+            while power_news.poll():
+                state = power_news.recv()
+                log(f'power: {state}')
+                if state == 'sleeping':
+                    asleep = now
+                    for device in devices:
+                        lose(device, 'sleep')
+                elif state == 'awake':
+                    # Devices can forget everything while suspended, without ever
+                    # seeming to leave. So set them all up again.
+                    asleep = None
+                    for device in devices:
+                        lose(device, 'wake')
+            if asleep and now - asleep > 60:
+                asleep = None  # Awake this long, so we must have missed the news
+
             while news.poll():
                 looked, took, inputs, outputs, serial = news.recv()
                 current = (inputs, outputs, serial)
@@ -275,7 +317,8 @@ def main():
                     seen = current
                 has_serial = has_serial or bool(serial)
                 for device in devices:
-                    complete = device.name != 'M8' or bool(serial) or not has_serial
+                    complete = not asleep and (device.name != 'M8' or bool(serial)
+                                                or not has_serial)
                     change = device.check(inputs, outputs, looked, complete)
                     if change:
                         log(change, device=device.name)
@@ -335,12 +378,7 @@ def main():
                     log('M8 stalled', tick=value)
                     # A quick replug can be over before the port list is checked,
                     # with the same IDs as before. So always reconnect.
-                    m8 = devices[1]
-                    if m8.ready:
-                        m8.ready, m8.since = False, time.monotonic()
-                        log('lost', device='M8', noticed_by='serial')
-                        conn.send(('detach',))
-                        fp8.show(1, 1, 'LOST')
+                    lose(devices[1], 'serial')
                 elif what == 'resumed':
                     log('M8 resumed', bars_missed=value)
                 else:
@@ -365,6 +403,7 @@ def main():
             pass
         timekeeper.join(3)
         watcher.terminate()
+        sleeper.terminate()
         fp8.show(2, 1, 'done')
         fp8.close()
 
