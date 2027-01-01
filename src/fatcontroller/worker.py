@@ -42,7 +42,7 @@ class Worker:
 
     def deliver(self, kind, port_id, value):
         self.out.put(('event', kind, port_id, value),
-                     key=port_id if kind == 'control' else None)
+                     key=(kind, port_id) if kind in ('control', 'value') else None)
 
     def state(self, state, why=''):
         self.out.put(('state', state, why))
@@ -108,8 +108,8 @@ class Worker:
                 self.attempt(self.device.stopped)
         elif self.ready and what == 'set':
             self.attempt(self.device.send, *details)
-        elif self.ready and what == 'panic':
-            self.attempt(self.device.panic)
+        elif self.ready and what in ('panic', 'capture', 'strip', 'light'):
+            self.attempt(getattr(self.device, what), *details)
         return True
 
     def look(self, hardware):

@@ -40,3 +40,13 @@ to tell, such as a serial port vanishing, check it in `still_there`.
 - If the main program dies, its devices stop too. The design calls for the clock
   to carry on.
 - Plugins have no settings that can be given in a patch.
+
+## Screens, lights and readable settings
+
+- Give a source `strip=True` if it has a small screen, and show what `strip` gets.
+- Give a target `readable=True` if you can find out its value, and write `capture`.
+  Always answer for every port, with None if it can't be read.
+- List settings a patch can give you in `info.options`.
+
+[faderport8.py](../src/fatcontroller/plugins/faderport8.py) and
+[m8.py](../src/fatcontroller/plugins/m8.py) are complete examples.

@@ -31,6 +31,7 @@ class Route:
     target: Address | Action
     target_name: str
     transforms: tuple = ()
+    label: str = ''  # For small screens
 
     def forward(self, x):
         for t in self.transforms:
@@ -49,6 +50,15 @@ class Cue:
     actions: tuple[Action, ...]
 
 
+@dataclass(frozen=True)
+class Chooser:
+    """Picks a scene from a list, using a button, a wheel and a small screen."""
+    open: Address
+    turn: Address
+    load: Address
+    strip: Address
+
+
 @dataclass
 class Patch:
     title: str = ''
@@ -61,6 +71,8 @@ class Patch:
     scenes: dict[str, tuple[Route, ...]] = field(default_factory=dict)
     start: str = ''
     cues: tuple[Cue, ...] = ()
+    settings: dict[str, dict[str, str]] = field(default_factory=dict)
+    chooser: Chooser | None = None
 
     def port(self, address: Address) -> Port:
         return self.devices[address[0]].port(address[1])
@@ -103,7 +115,8 @@ for _tag in ('str', 'int', 'float', 'bool', 'null', 'timestamp'):
     _Loader.add_constructor(f'tag:yaml.org,2002:{_tag}', _text)
 _Loader.add_constructor('tag:yaml.org,2002:map', _mapping)
 
-_SECTIONS = ('title', 'bpm', 'devices', 'names', 'values', 'scenes', 'start', 'cues')
+_SECTIONS = ('title', 'bpm', 'devices', 'names', 'values', 'scenes', 'start', 'chooser',
+             'cues')
 _SCENE_VERBS = ('push', 'pop', 'toggle', 'switch to')
 _PLAIN_VERBS = ('play', 'stop', 'next cue', 'freeze', 'panic')
 
@@ -158,6 +171,7 @@ class _Checker:
         self.read_names()
         self.read_values()
         self.read_scenes()
+        self.read_chooser()
         self.read_cues()
         if self.problems:
             raise PatchError(self.problems)
@@ -179,9 +193,18 @@ class _Checker:
         for name, value in self.section('devices', dict).items():
             options = value if isinstance(value, dict) else {'plugin': value}
             plugin = options.get('plugin')
-            for key in options:
-                if key not in ('plugin', 'optional'):
-                    self.problem(key, f'devices do not have a "{key}" setting')
+            known = self.plugins[plugin].options if plugin in self.plugins else {}
+            for key, setting in options.items():
+                if key in ('plugin', 'optional') or plugin not in self.plugins:
+                    continue
+                if key not in known:
+                    self.problem(key, f'{plugin} does not have a "{key}" setting')
+                elif not isinstance(setting, str) \
+                        or not re.fullmatch(known[key].pattern, setting):
+                    self.problem(key, f'{key} should be {known[key].description}, '
+                                      f'such as "{known[key].example}"')
+                else:
+                    self.result.settings.setdefault(str(name), {})[str(key)] = str(setting)
             if '.' in name or not isinstance(plugin, str):
                 self.problem(name, f'"{name}" should look like "{name.replace(".", "")}: '
                                    'plugin-name", without dots in the name')
@@ -199,9 +222,9 @@ class _Checker:
 
     def read_names(self):
         for name, value in self.section('names', dict).items():
-            if re.search(r'[][|,.]|->', name) or self.action(name):
+            if re.search(r'[][|,.]|->| as ', name) or self.action(name):
                 self.problem(name, f'"{name}" cannot be used as a name. Names cannot '
-                                   'contain . , | [ ] or ->, or start with an action')
+                                   'contain . , | [ ] -> or " as ", or start with an action')
             elif address := self.address(value, value):
                 self.result.names[str(name)] = address
 
@@ -236,7 +259,7 @@ class _Checker:
             if not isinstance(lines, list):
                 self.problem(name, f'scene "{name}" should be a list of routes')
                 continue
-            for line in lines:
+            for line in (one for many in lines for one in self.expand(many)):
                 for route in self.routes(line):
                     if not isinstance(route.target, Action):
                         # Two controls can share a target, but one can't set it twice
@@ -252,6 +275,24 @@ class _Checker:
             self.problem(start, f'there is no scene called "{start}"')
         self.result.start = str(start)
 
+    def expand(self, line):
+        """`a.1..8 -> b.1..8` is short for eight routes."""
+        pattern = r'(?<=\.)(\d+)\.\.(\d+)(?=\s*(?:->|[],|]|$|\s+as\s))'
+        ranges = [range(int(a), int(b) + 1) for a, b in re.findall(pattern, line)] \
+            if isinstance(line, str) else []
+        if not ranges:
+            return [line]
+        if len({len(r) for r in ranges}) > 1 or not ranges[0]:
+            self.problem(line, 'the ranges in a route should count up, and be the same length')
+            return []
+        lines = []
+        for i in range(len(ranges[0])):
+            numbers = iter(ranges)
+            text = _Text(re.sub(pattern, lambda _: str(next(numbers)[i]), line))
+            text.line = line.line
+            lines.append(text)
+        return lines
+
     def routes(self, line):
         if not isinstance(line, str) or line.count('->') != 1:
             self.problem(line, f'a route looks like "source -> target", not "{line}"')
@@ -266,6 +307,10 @@ class _Checker:
         else:
             targets = [right]
         for text in targets:
+            text, _, label = (part.strip() for part in text.partition(' as '))
+            if len(label) > 7:
+                self.problem(line, f'"{label}" is too long for a small screen. '
+                                   'Labels have up to 7 letters')
             name, *steps = (part.strip() for part in text.split('|'))
             if action := self.action(name, line):
                 if steps:
@@ -279,6 +324,9 @@ class _Checker:
             if not target:
                 continue
             port = self.result.port(target)
+            if source and self.result.port(source).kind is Kind.WHEEL:
+                self.problem(line, f'{left} is a wheel. For now, those only work in "chooser"')
+                continue
             if not port.target:
                 self.problem(line, f'{name} only sends, so it cannot be a target')
                 continue
@@ -292,7 +340,7 @@ class _Checker:
                 self.problem(line, str(error))
                 continue
             if source:
-                yield Route(source, target, name, chain)
+                yield Route(source, target, name, chain, label)
 
     def action(self, text, where=None) -> Action | None:
         if text in _PLAIN_VERBS:
@@ -326,6 +374,28 @@ class _Checker:
         else:
             return device, str(port)
         return None
+
+    def read_chooser(self):
+        section, parts = self.section('chooser', dict), {}
+        if not section:
+            return
+        needs = {'open': Kind.BUTTON, 'turn': Kind.WHEEL, 'load': Kind.BUTTON, 'strip': None}
+        for key in section:
+            if key not in needs:
+                self.problem(key, f'chooser does not have "{key}". Use: {", ".join(needs)}')
+        for key, kind in needs.items():
+            if key not in section:
+                self.problem(next(iter(section)), f'chooser needs "{key}"')
+            elif address := self.address(section[key], section[key] or key):
+                port = self.result.port(address)
+                if not (port.source and port.kind is kind if kind else port.strip):
+                    self.problem(section[key], f'chooser "{key}" needs a '
+                                 f'{kind.value if kind else "control with a small screen"}, '
+                                 f'and {section[key]} is not one')
+                else:
+                    parts[key] = address
+        if len(parts) == len(needs):
+            self.result.chooser = Chooser(**parts)
 
     def read_cues(self):
         cues, last = [], 0

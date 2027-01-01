@@ -8,6 +8,8 @@ It knows nothing about hardware or time: it is told what happened, and calls
 - A control without a motor, or one being touched, can't be moved. It does
   nothing until it reaches the target's value, so the sound never jumps.
 - If a target's value isn't known yet, the control takes over at once.
+- Some targets can tell us their value. When a control is given one, we ask, and
+  the control does nothing until the answer comes.
 """
 from .patch import Action, Address, Patch, Route
 
@@ -15,9 +17,14 @@ CLOSE = 0.02  # Near enough for a control to pick up a value
 
 
 class Engine:
-    def __init__(self, patch: Patch, send, panic=lambda: None, transport=lambda verb: None):
+    def __init__(self, patch: Patch, send, panic=lambda: None, transport=lambda verb: None,
+                 capture=lambda targets: None):
         self.patch, self.send = patch, send
         self.send_panic, self.transport = panic, transport
+        self.ask = capture
+        self.pending: set[Address] = set()   # Targets we have asked about
+        self.unsent = set(patch.values)      # Starting values nobody has had yet
+        self.choosing: int | None = None     # Which scene, while the list is open
         self.stack = [patch.start]
         self.values: dict[Address, float] = dict(patch.values)
         self.position: dict[Address, float] = {}
@@ -46,7 +53,11 @@ class Engine:
     def control(self, source: Address, x: float):
         before = self.position.get(source)
         self.position[source] = x
+        if self.choosing is not None and source == self.patch.chooser.strip:
+            return
         routes = [r for r in self.routes(source) if not isinstance(r.target, Action)]
+        if any(r.target in self.pending for r in routes):
+            return
         goal = self.waiting.get(source)
         if goal is not None:
             passed = before is not None and min(before, x) <= goal <= max(before, x)
@@ -57,11 +68,40 @@ class Engine:
             self.assign(route.target, route.forward(x), by=source)
 
     def button(self, source: Address, pressed: bool):
+        chooser = self.patch.chooser
+        if chooser and source == chooser.open:
+            if pressed:
+                self.choose() if self.choosing is None else self.stop_choosing()
+            return
+        if chooser and source == chooser.load and self.choosing is not None:
+            if pressed:
+                self.load(list(self.patch.scenes)[self.choosing])
+            return
         for route in self.routes(source):
             if not isinstance(route.target, Action):
                 self.assign(route.target, route.forward(float(pressed)), by=source)
             elif pressed:
                 self.act(route.target)
+
+    # Choosing a scene from a list
+
+    def choose(self):
+        self.choosing = list(self.patch.scenes).index(self.stack[-1])
+
+    def wheel(self, source: Address, steps: int):
+        if self.choosing is not None and source == self.patch.chooser.turn:
+            self.choosing = max(0, min(len(self.patch.scenes) - 1, self.choosing + steps))
+
+    def stop_choosing(self):
+        self.choosing = None
+        self.show(self.patch.chooser.strip)  # It may have been moved meanwhile
+
+    def load(self, scene: str):
+        """Switch to a scene, and find out all its values even if we're in it."""
+        self.choosing = None
+        self.change([Action('switch to', scene)], capture=False)
+        self.capture(self.sources())
+        self.show(self.patch.chooser.strip)
 
     def touch(self, source: Address, touching: bool):
         if touching:
@@ -74,6 +114,7 @@ class Engine:
     def assign(self, target: Address, value: float, by: Address | None = None):
         """Change a target, and keep any other control that shows it in step."""
         self.values[target] = value
+        self.unsent.discard(target)
         self.send(target, value)
         for source in self.sources():
             lead = self.lead(source)
@@ -94,15 +135,17 @@ class Engine:
         else:
             self.change([action])
 
-    def change(self, actions):
+    def change(self, actions, capture=True):
         """Change scenes. Only controls whose job changes are affected."""
         before = {s: self.routes(s) for s in self.sources()}
         for action in actions:
             self.stack = self.after(self.stack, action)
-        for source, routes in before.items():
-            if self.routes(source) != routes:
-                self.waiting.pop(source, None)
-                self.show(source)
+        changed = [s for s, routes in before.items() if self.routes(s) != routes]
+        if capture:
+            self.capture(changed)
+        for source in changed:
+            self.waiting.pop(source, None)
+            self.show(source)
 
     def after(self, stack: list[str], action: Action) -> list[str]:
         verb, scene = action.verb, action.scene
@@ -141,6 +184,28 @@ class Engine:
 
     # Keeping devices up to date
 
+    def capture(self, sources):
+        """Ask for the current values of what some controls are connected to."""
+        wanted = list(dict.fromkeys(
+            r.target for s in sources for r in self.routes(s)
+            if not isinstance(r.target, Action) and r.target[0] in self.ready
+            and self.patch.port(r.target).readable))
+        self.pending.update(wanted)
+        if wanted:
+            self.ask(wanted)
+
+    def learned(self, target: Address, value: float | None):
+        """A device has told us a value, because we asked or because it changed."""
+        asked = target in self.pending
+        self.pending.discard(target)
+        if value is not None:
+            self.values[target] = value
+        for source in self.sources():
+            lead = self.lead(source)
+            # Don't take hold of a control someone is using, unless it's waiting
+            if lead and lead.target == target and (asked or source not in self.touched):
+                self.show(source)
+
     def lead(self, source: Address) -> Route | None:
         """The route whose value a control shows."""
         return next((r for r in self.routes(source)
@@ -150,7 +215,8 @@ class Engine:
         """Move a control to its target's value, or have it wait to be moved."""
         lead = self.lead(source)
         value = self.values.get(lead.target) if lead else None
-        if value is None:
+        if value is None or lead.target in self.pending \
+                or self.choosing is not None and source == self.patch.chooser.strip:
             return
         x = lead.backward(value)
         if self.patch.port(source).motorized and source not in self.touched:
@@ -164,14 +230,21 @@ class Engine:
         """Bring a device that has just arrived up to date."""
         self.ready.add(device)
         for target, value in self.values.items():
-            if target[0] == device:
+            # If it can tell us its values, it knows better than we do
+            if target[0] == device and (target in self.unsent
+                                        or not self.patch.port(target).readable):
+                self.unsent.discard(target)
                 self.send(target, value)
+        self.capture([s for s in self.sources()
+                      if any(r.target[0] == device for r in self.routes(s)
+                             if not isinstance(r.target, Action))])
         for source in self.sources():
             if source[0] == device:
                 self.show(source)
 
     def disconnected(self, device: str):
         self.ready.discard(device)
+        self.pending = {t for t in self.pending if t[0] != device}
         for source in [s for s in self.touched if s[0] == device]:
             self.touched.discard(source)
         for source in [s for s in self.position if s[0] == device]:

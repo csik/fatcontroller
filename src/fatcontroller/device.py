@@ -4,7 +4,7 @@ A plugin is a subclass of `Device`, listed as an entry point in the
 `fatcontroller.devices` group. Checking patches, describing routes and telling an
 LLM what is possible all work from its `info`, without running it.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from importlib.metadata import entry_points
 
@@ -12,6 +12,7 @@ from importlib.metadata import entry_points
 class Kind(Enum):
     CONTROL = 'control'  # A continuous value
     BUTTON = 'button'    # Pressed or not
+    WHEEL = 'wheel'      # Turns without end, in steps
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,15 @@ class Port:
     high: float = 127
     unit: str = ''
     motorized: bool = False  # A source we can move to show a value
+    strip: bool = False      # A source with a small screen of its own
+    readable: bool = False   # A target that can tell us its value. See `capture`
+    short: str = ''          # Up to 7 letters, for small screens
+    hexadecimal: bool = False
+
+    def text(self, value: float) -> str:
+        """A value as the device itself would show it."""
+        native = round(self.native(value))
+        return f'{native:02X}' if self.hexadecimal else f'{native}{self.unit}'
 
     def native(self, value: float) -> float:
         return self.low + value * (self.high - self.low)
@@ -39,11 +49,32 @@ class Port:
 
 
 @dataclass(frozen=True)
+class Strip:
+    """What the small screen by a control should show."""
+    top: str = ''
+    big: str = ''
+    bottom: str = ''
+    bar: float | None = None
+    color: tuple[int, int, int] | None = None  # Red, green, blue, 0 to 127
+    menu: tuple[str, ...] = ()                 # Shown instead of the words above
+    chosen: int = 0
+
+
+@dataclass(frozen=True)
+class Option:
+    """A setting a patch can give a device."""
+    description: str
+    pattern: str  # A regular expression it has to match
+    example: str
+
+
+@dataclass(frozen=True)
 class DeviceInfo:
     name: str
     description: str
     ports: tuple[Port, ...]
     quirks: tuple[str, ...] = ()  # Things a person or LLM should know
+    options: dict[str, Option] = field(default_factory=dict)
 
     def port(self, port_id: str) -> Port | None:
         return next((p for p in self.ports if p.id == port_id), None)
@@ -61,7 +92,8 @@ class Device:
 
     def __init__(self, emit, settings: dict):
         """Call `emit(kind, port_id, value)` when the hardware does something.
-        The kinds are 'control' (0 to 1), 'button' and 'touch' (True or False).
+        The kinds are 'control' (0 to 1), 'button' and 'touch' (True or False),
+        'wheel' (steps, negative if anticlockwise) and 'value' (see `capture`).
         It can be called from any thread, and never blocks."""
         self.emit, self.settings = emit, settings
 
@@ -82,6 +114,18 @@ class Device:
 
     def send(self, port_id: str, value: float):
         """Set a target, or move a motorized source. Values are 0 to 1."""
+
+    def capture(self, port_ids: tuple[str, ...]):
+        """Find out the values of some readable targets, and emit a 'value' for
+        every one, or None if it can't be read. Their controls do nothing until
+        then. Also emit one whenever a value is changed on the device itself.
+        If it takes more than a moment, use a thread."""
+
+    def strip(self, port_id: str, strip: Strip):
+        """Show something on the small screen by a control."""
+
+    def light(self, port_id: str, color: tuple[int, int, int] | None):
+        """Light a button, or turn it off. Without a choice of color, just light it."""
 
     def panic(self):
         """Silence anything stuck."""

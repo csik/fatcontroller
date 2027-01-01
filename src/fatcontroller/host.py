@@ -81,6 +81,18 @@ class Host:
             self.children[device].mail.put(('set', port_id, value),
                                            key=port_id if latest_only else None)
 
+    def capture(self, device: str, port_ids: tuple[str, ...]):
+        if device in self.children and self.in_use(device):
+            self.children[device].mail.put(('capture', port_ids))
+
+    def strip(self, device: str, port_id: str, strip):
+        if device in self.children and self.in_use(device):
+            self.children[device].mail.put(('strip', port_id, strip), key=('strip', port_id))
+
+    def light(self, device: str, port_id: str, color):
+        if device in self.children and self.in_use(device):
+            self.children[device].mail.put(('light', port_id, color), key=('light', port_id))
+
     def panic(self):
         for child in self.children.values():
             child.mail.put(('panic',))

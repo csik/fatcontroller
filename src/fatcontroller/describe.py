@@ -3,8 +3,13 @@
 Screens, scribble strips and cue sheets should all get their words from here, so
 that they can't disagree with each other or with the patch.
 """
+from .device import Strip
 from .engine import Engine
 from .patch import Action, Cue, Patch
+
+WHITE = (127, 127, 127)
+COLORS = ((0, 127, 40), (127, 40, 0), (0, 50, 127), (127, 0, 90), (100, 90, 0))
+LIST_LENGTH = 7  # Lines on a small screen
 
 
 def route_sentences(engine: Engine) -> list[str]:
@@ -22,6 +27,44 @@ def route_sentences(engine: Engine) -> list[str]:
         until = _until(engine, source)
         lines.append(f'{label}: {" + ".join(targets)}{until}')
     return lines
+
+
+def strips(engine: Engine) -> dict:
+    """What every small screen should show now, by source."""
+    patch, chooser, result = engine.patch, engine.patch.chooser, {}
+    devices = [d for d, info in patch.devices.items() if any(p.target for p in info.ports)]
+    for name, info in patch.devices.items():
+        for port in info.ports:
+            if not port.strip:
+                continue
+            source = name, port.id
+            lead = engine.lead(source)
+            if engine.choosing is not None and source == chooser.strip:
+                scenes = list(patch.scenes)
+                first = max(0, min(engine.choosing - LIST_LENGTH // 2,
+                                   len(scenes) - LIST_LENGTH))
+                result[source] = Strip(color=WHITE, chosen=engine.choosing - first,
+                                       menu=tuple(scenes[first:first + LIST_LENGTH]))
+            elif not lead:
+                result[source] = Strip()
+            else:
+                target = patch.port(lead.target)
+                value = engine.values.get(lead.target)
+                if lead.target in engine.pending:
+                    value = None  # What we have may be out of date
+                result[source] = Strip(
+                    lead.target[0], lead.label or target.short or target.label[:7],
+                    '...' if lead.target in engine.pending else
+                    '--' if value is None else target.text(value), value,
+                    COLORS[devices.index(lead.target[0]) % len(COLORS)])
+    return result
+
+
+def lights(engine: Engine) -> dict:
+    """Which of the buttons we use should be lit, by source."""
+    chooser = engine.patch.chooser
+    lit = WHITE if engine.choosing is not None else None
+    return {chooser.open: lit, chooser.load: lit} if chooser else {}
 
 
 def _until(engine: Engine, source) -> str:
@@ -70,4 +113,7 @@ def devices_as_data(plugins) -> list[dict]:
             'id': p.id, 'label': p.label, 'kind': p.kind.value,
             'use_as': [w for w, yes in (('source', p.source), ('target', p.target)) if yes],
             'range': [p.low, p.high], 'unit': p.unit.strip(), 'motorized': p.motorized,
-        } for p in info.ports]} for name, info in sorted(plugins.items())]
+            'strip': p.strip, 'readable': p.readable,
+        } for p in info.ports],
+        'settings': {k: {'description': o.description, 'example': o.example}
+                     for k, o in info.options.items()}} for name, info in sorted(plugins.items())]

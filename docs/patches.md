@@ -23,6 +23,7 @@ lists. Run `check` after every change, and show the performer the output of
 | `values` | Where targets start, such as `volume: 80%` |
 | `scenes` | Named lists of routes |
 | `start` | The bottom scene. The first one if not given |
+| `chooser` | Optional. Picks a scene from a list on a small screen |
 | `cues` | When scenes change, in order |
 
 ## Routes
@@ -32,6 +33,9 @@ lists. Run `check` after every change, and show the performer the output of
 - desk.fader.1 -> [bass cutoff, lead resonance | invert, reface cutoff | scale 20..90]
 - desk.button.1 -> toggle squeeze
 ```
+
+`desk.fader.1..8 -> m8.volume.1..8` is short for eight routes. End a target with
+`as VOL` to choose what a small screen calls it, in up to 7 letters.
 
 A source is a device and port. A target is a port, a name, or an action. Each
 target can have transforms after `|`, done from left to right:
@@ -51,10 +55,23 @@ Scenes stack. The topmost one that mentions a control decides everything that
 control does; controls it doesn't mention carry on as before. Popping a scene
 gives its controls their old jobs back. The bottom scene can't be popped.
 
+Some devices can tell us their settings (`readable` in `devices --json`). Those are
+looked up whenever a scene starts using them, and the controls wait until then.
+
 Changing scenes never changes the sound. A motorized fader moves to show its new
 target's value, or its first target's if it has several. The others follow when
 it is next moved, which can be a jump. A control without a motor, or one being
 touched, does nothing until it reaches that value.
+
+## Chooser
+
+```yaml
+chooser:
+  open: desk.track       # Opens the list, and closes it again
+  turn: desk.wheel       # Moves through it
+  load: desk.read        # Switches to the chosen scene
+  strip: desk.fader.8    # Whose small screen shows it. That fader rests meanwhile
+```
 
 ## Cues
 
