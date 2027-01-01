@@ -73,6 +73,7 @@ class FakePort:
         if self.at == 'MIXER':
             rows[12] = ' E0 FF E0 FF BB E0 C0 DB'
         if self.at == 'INST' and self.number in self.values:
+            rows[18] = ' FILTER  ' + ('00OFF' if self.number == 0x21 else '05LP>HP')
             rows[19] = f' CUTOFF  {self.values[self.number]:02X}'
         for y, text in rows.items():
             for x, char in enumerate(text.ljust(40)):
@@ -97,7 +98,8 @@ def started(**options):
 def test_captures_from_any_page_and_goes_back(at):
     screen, port = started(at=at)
     assert list(screen.volumes().values()) == [0xE0, 0xFF, 0xE0, 0xFF, 0xBB, 0xE0, 0xC0, 0xDB]
-    assert screen.cutoffs([1, 0x21, 0x50, 0x60]) == {1: 0x5F, 0x21: 0xC0, 0x50: 0xDB}
+    assert screen.cutoffs([1, 0x21, 0x50, 0x60]) \
+        == {1: 0x5F, 0x21: None, 0x50: 0xDB, 0x60: None}
     assert (port.at, port.number, port.track, port.keys) == (at, 5, 1, 0)
 
 
@@ -137,6 +139,7 @@ def test_every_captured_port_gets_an_answer():
     reader.screen.start()
     reader.find(('cutoff.1', 'cutoff.2', 'cutoff.8', 'volume.1'))
     assert dict((p, v) for _, p, v in said) == {
-        'cutoff.1': 0x5F / 255, 'cutoff.2': None, 'cutoff.8': None, 'volume.1': 0xE0 / 255}
+        'cutoff.1': 0x5F / 255, 'cutoff.2': 'NOFLT', 'cutoff.8': 'NOFLT',
+        'volume.1': 0xE0 / 255}
     with pytest.raises(queue.Empty):
         reader.wanted.get_nowait()

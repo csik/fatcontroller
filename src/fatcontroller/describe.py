@@ -8,6 +8,7 @@ from .engine import Engine
 from .patch import Action, Cue, Patch
 
 WHITE = (127, 127, 127)
+RED = (127, 0, 0)  # Only for controls that can't do anything
 COLORS = ((0, 127, 40), (127, 40, 0), (0, 50, 127), (127, 0, 90), (100, 90, 0))
 LIST_LENGTH = 7  # Lines on a small screen
 
@@ -49,6 +50,9 @@ def strips(engine: Engine) -> dict:
                 result[source] = Strip()
             else:
                 target = patch.port(lead.target)
+                if lead.target in engine.off and lead.target not in engine.pending:
+                    result[source] = Strip(lead.target[0], engine.off[lead.target], color=RED)
+                    continue
                 value = engine.values.get(lead.target)
                 if lead.target in engine.pending:
                     value = None  # What we have may be out of date

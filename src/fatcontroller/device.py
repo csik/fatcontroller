@@ -117,8 +117,9 @@ class Device:
 
     def capture(self, port_ids: tuple[str, ...]):
         """Find out the values of some readable targets, and emit a 'value' for
-        every one, or None if it can't be read. Their controls do nothing until
-        then. Also emit one whenever a value is changed on the device itself.
+        every one, or None if it can't be read. If a target has no effect just now,
+        emit up to 7 letters saying why instead, such as 'NOFLT': its control then
+        does nothing, and shows that. Their controls do nothing until you answer. Also emit one whenever a value is changed on the device itself.
         If it takes more than a moment, use a thread."""
 
     def strip(self, port_id: str, strip: Strip):

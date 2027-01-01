@@ -119,3 +119,14 @@ def test_losing_the_device_while_waiting(rig):
     rig.sent.clear()
     rig.connected('m8')
     assert rig.pending and not rig.sent     # It keeps its own values
+
+
+def test_target_without_effect_says_why_and_its_fader_rests(rig):
+    rig.learned(('m8', 'volume.1'), 'NOFLT')
+    rig.sent.clear()
+    strip = describe.strips(rig)[F1]
+    assert (strip.top, strip.big, strip.color) == ('m8', 'NOFLT', describe.RED)
+    rig.control(F1, .2)
+    assert rig.sent == []
+    rig.learned(('m8', 'volume.1'), .7)     # It was switched on, so it works again
+    assert rig.sent == [(F1, .7)] and describe.strips(rig)[F1].big == 'VOL'

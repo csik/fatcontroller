@@ -12,10 +12,11 @@ import time
 import mido
 
 from ..device import Device, DeviceInfo, Option, Port
-from .m8_screen import Lost, Screen, read_cutoff, read_volumes
+from .m8_screen import Lost, Screen, filter_is_on, read_cutoff, read_volumes
 
 PORT = 'M8'
 VOLUME_CC, CUTOFF_CC = 20, 102  # And the seven after each. These have no other meaning
+NO_FILTER = 'NOFLT'
 ECHO = 0.5  # Seconds for our own change to appear on its screen
 
 
@@ -117,7 +118,7 @@ class Reader(threading.Thread):
         self.tracks, self.emit = tracks, emit
         self.wanted = queue.Queue()
         self.sent: dict[str, float] = {}   # When we last changed each setting
-        self.known: dict[str, int] = {}
+        self.known: dict[str, int | str] = {}
         self.error = None
         self.stopping = False
         self.seen = -1
@@ -149,7 +150,7 @@ class Reader(threading.Thread):
 
     def tell(self, port_id, native):
         self.known[port_id] = native
-        self.emit('value', port_id, native / 255)
+        self.emit('value', port_id, native if native == NO_FILTER else native / 255)
 
     def notice(self):
         """Something was changed on the M8 itself, or by us."""
@@ -159,12 +160,15 @@ class Reader(threading.Thread):
                 if time.perf_counter() - self.sent.get(port_id, -ECHO) >= ECHO:
                     self.tell(port_id, native)
 
-    def visible(self) -> dict[str, int]:
+    def visible(self) -> dict[str, int | str]:
         rows = self.screen.rows()
         if self.screen.page == 'MIXER':
             return {f'volume.{i}': v for i, v in read_volumes(rows).items()}
-        cutoff = read_cutoff(rows) if self.screen.page == 'INSTRUMENT' else None
-        number = self.screen.instrument
+        if self.screen.page != 'INSTRUMENT':
+            return {}
+        number, cutoff = self.screen.instrument, read_cutoff(rows)
+        if not filter_is_on(rows):
+            cutoff = NO_FILTER
         return {f'cutoff.{t}': cutoff for t, n in self.tracks.items()
                 if n == number and cutoff is not None}
 
@@ -180,8 +184,12 @@ class Reader(threading.Thread):
         def found(number, value):
             for track, n in self.tracks.items():
                 if n == number:
-                    answer(f'cutoff.{track}', value)
+                    answer(f'cutoff.{track}', NO_FILTER if value is None else value)
 
+        for port_id in port_ids:
+            kind, _, track = port_id.partition('.')
+            if kind == 'cutoff' and int(track) not in self.tracks:
+                answer(port_id, NO_FILTER)
         try:
             if any(p.startswith('volume') for p in port_ids):
                 for i, value in self.screen.volumes().items():

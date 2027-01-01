@@ -35,6 +35,10 @@ def read_cutoff(rows: dict[int, str]) -> int | None:
     return None
 
 
+def filter_is_on(rows: dict[int, str]) -> bool:
+    return any(re.search(r'\bFILTER +[0-9A-F]{2}(?!OFF)\S', text) for text in rows.values())
+
+
 def page_name(title: str) -> str:
     if re.match(r'INST\. ?[0-9A-F]{2}\b', title):
         return 'INSTRUMENT'
@@ -252,8 +256,8 @@ class Screen:
                 break
         raise Lost(f'could not show instrument {number:02X}')
 
-    def cutoffs(self, instruments, found=lambda number, value: None) -> dict[int, int]:
-        """Filter cutoffs by instrument. Visits each page, and goes back. Calls
+    def cutoffs(self, instruments, found=lambda number, value: None) -> dict[int, int | None]:
+        """Filter cutoffs by instrument, or None if its filter is off or missing. Visits each page, and goes back. Calls
         `found` as soon as it has each one, as this takes a while."""
         trail, values, first = [], {}, None
         try:
@@ -265,10 +269,9 @@ class Screen:
                 order.reverse()
             for number in order:
                 self.select(number)
-                value = read_cutoff(self.rows())
-                if value is not None:
-                    values[number] = value
-                    found(number, value)
+                rows = self.rows()
+                values[number] = read_cutoff(rows) if filter_is_on(rows) else None
+                found(number, values[number])
             return values
         finally:
             if first is not None:

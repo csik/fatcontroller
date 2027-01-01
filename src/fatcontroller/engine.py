@@ -23,6 +23,7 @@ class Engine:
         self.send_panic, self.transport = panic, transport
         self.ask = capture
         self.pending: set[Address] = set()   # Targets we have asked about
+        self.off: dict[Address, str] = {}    # Targets with no effect now, and why
         self.unsent = set(patch.values)      # Starting values nobody has had yet
         self.choosing: int | None = None     # Which scene, while the list is open
         self.stack = [patch.start]
@@ -65,7 +66,8 @@ class Engine:
                 return
             del self.waiting[source]
         for route in routes:
-            self.assign(route.target, route.forward(x), by=source)
+            if route.target not in self.off:
+                self.assign(route.target, route.forward(x), by=source)
 
     def button(self, source: Address, pressed: bool):
         chooser = self.patch.chooser
@@ -194,10 +196,15 @@ class Engine:
         if wanted:
             self.ask(wanted)
 
-    def learned(self, target: Address, value: float | None):
-        """A device has told us a value, because we asked or because it changed."""
+    def learned(self, target: Address, value: float | str | None):
+        """A device has told us a value, because we asked or because it changed.
+        Text is the reason a target has no effect at the moment."""
         asked = target in self.pending
         self.pending.discard(target)
+        self.off.pop(target, None)
+        if isinstance(value, str):
+            self.off[target] = value
+            return
         if value is not None:
             self.values[target] = value
         for source in self.sources():
@@ -215,7 +222,7 @@ class Engine:
         """Move a control to its target's value, or have it wait to be moved."""
         lead = self.lead(source)
         value = self.values.get(lead.target) if lead else None
-        if value is None or lead.target in self.pending \
+        if value is None or lead.target in self.pending or lead.target in self.off \
                 or self.choosing is not None and source == self.patch.chooser.strip:
             return
         x = lead.backward(value)

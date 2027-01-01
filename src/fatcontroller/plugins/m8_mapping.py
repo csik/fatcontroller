@@ -3,7 +3,7 @@ import re
 
 import mido
 
-from .m8_screen import (DOWN, LEFT, OPTION, RIGHT, UP, VOLUMES, Lost, Screen, read_cutoff,
+from .m8_screen import (DOWN, LEFT, MIDDLE, OPTION, RIGHT, UP, VOLUMES, Lost, Screen, read_cutoff,
                         read_volumes)
 
 MESSAGE = 22  # The row where the M8 says what it has done
@@ -14,7 +14,8 @@ def accent(screen: Screen) -> bytes:
     trail = []
     try:
         while screen.page != 'SONG':
-            key = LEFT if screen.page in ('CHAIN', 'PHRASE', 'INSTRUMENT', 'TABLE') else UP
+            key = LEFT if screen.page in MIDDLE else \
+                UP if screen.page == 'MIXER' or screen.page.startswith('EFFECT') else DOWN
             if not screen.turn(key):
                 raise Lost('could not get to the song page')
             trail.append((key, 0x10))
@@ -68,16 +69,14 @@ def map_setting(screen: Screen, output, channel: int, cc: int, track: int,
     move_to(screen, color, row, column)
     said = lambda: 'ASSIGNED' in screen.rows()[MESSAGE]
     screen.wait(lambda: not said(), 6)  # It may still be showing the last one
-    try:
-        screen.hold(OPTION, .1)
-        for _ in range(3):
+    for _ in range(3):  # It sometimes ignores the first try
+        try:
+            screen.hold(OPTION, .15)
             output.send(mido.Message('control_change', channel=channel, control=cc,
                                      value=round(before * 127 / 255)))
             if screen.wait(said, .7):
-                break
-        else:
-            raise Lost('the M8 did not confirm it. It may already be mapped: look for it in '
-                       'Project > MIDI mappings, and delete it there')
-    finally:
-        screen.hold(0, .1)
-    return read()
+                return read()
+        finally:
+            screen.hold(0, .2)
+    raise Lost('the M8 did not confirm it. It may already be mapped: look for it in '
+               'Project > MIDI mappings, and delete it there')
