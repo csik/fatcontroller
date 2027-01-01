@@ -111,11 +111,9 @@ class FaderPort8(Device):
                 self.write(i, line, text, flags)
             self.light(f'select.{i + 1}', self.strips[i].color)
         if i == 0:
-            for name, color in list(self.lit.items()):
-                if color and not name.startswith('select.'):
-                    self.light(name, color)
-                elif name in self.used:
-                    self.light(name, None)
+            for name in sorted(self.used):
+                if not name.startswith('select.'):  # Those go with their strips
+                    self.light(name, self.lit.get(name))
 
     def write(self, i, line, text, flags):
         self.sysex(0x12, i, line, flags, *text.encode('ascii', 'replace'))
