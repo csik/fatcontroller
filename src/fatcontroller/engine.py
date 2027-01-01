@@ -22,6 +22,7 @@ class Engine:
         self.patch, self.send = patch, send
         self.send_panic, self.transport = panic, transport
         self.ask = capture
+        self.down: set[Address] = set()      # Buttons
         self.pending: set[Address] = set()   # Targets we have asked about
         self.off: dict[Address, str] = {}    # Targets with no effect now, and why
         self.unsent = set(patch.values)      # Starting values nobody has had yet
@@ -38,6 +39,13 @@ class Engine:
     # What is connected to what
 
     def routes(self, source: Address) -> tuple[Route, ...]:
+        """What a source does now. Routes for a button that is down replace the
+        usual ones."""
+        every = self.all_routes(source)
+        return tuple(r for r in every if r.held in self.down) \
+            or tuple(r for r in every if not r.held)
+
+    def all_routes(self, source: Address) -> tuple[Route, ...]:
         """The topmost scene that uses a source decides everything it does."""
         for scene in reversed(self.stack):
             routes = tuple(r for r in self.patch.scenes[scene] if r.source == source)
@@ -70,6 +78,7 @@ class Engine:
                 self.assign(route.target, route.forward(x), by=source)
 
     def button(self, source: Address, pressed: bool):
+        self.hold(source, pressed)
         chooser = self.patch.chooser
         if chooser and source == chooser.open:
             if pressed:
@@ -84,6 +93,15 @@ class Engine:
                 self.assign(route.target, route.forward(float(pressed)), by=source)
             elif pressed:
                 self.act(route.target)
+
+    def hold(self, button: Address, pressed: bool):
+        """Some controls do something else while a button is down."""
+        affected = [s for s in self.sources()
+                    if any(r.held == button for r in self.all_routes(s))]
+        (self.down.add if pressed else self.down.discard)(button)
+        for source in affected:
+            self.waiting.pop(source, None)
+            self.show(source)
 
     # Choosing a scene from a list
 
@@ -139,10 +157,10 @@ class Engine:
 
     def change(self, actions, capture=True):
         """Change scenes. Only controls whose job changes are affected."""
-        before = {s: self.routes(s) for s in self.sources()}
+        before = {s: self.all_routes(s) for s in self.sources()}
         for action in actions:
             self.stack = self.after(self.stack, action)
-        changed = [s for s, routes in before.items() if self.routes(s) != routes]
+        changed = [s for s, routes in before.items() if self.all_routes(s) != routes]
         if capture:
             self.capture(changed)
         for source in changed:
@@ -187,9 +205,10 @@ class Engine:
     # Keeping devices up to date
 
     def capture(self, sources):
-        """Ask for the current values of what some controls are connected to."""
+        """Ask for the current values of what some controls are connected to, or
+        would be with a button down, so that those are ready at once."""
         wanted = list(dict.fromkeys(
-            r.target for s in sources for r in self.routes(s)
+            r.target for s in sources for r in self.all_routes(s)
             if not isinstance(r.target, Action) and r.target[0] in self.ready
             and self.patch.port(r.target).readable))
         self.pending.update(wanted)
@@ -243,7 +262,7 @@ class Engine:
                 self.unsent.discard(target)
                 self.send(target, value)
         self.capture([s for s in self.sources()
-                      if any(r.target[0] == device for r in self.routes(s)
+                      if any(r.target[0] == device for r in self.all_routes(s)
                              if not isinstance(r.target, Action))])
         for source in self.sources():
             if source[0] == device:
@@ -252,6 +271,7 @@ class Engine:
     def disconnected(self, device: str):
         self.ready.discard(device)
         self.pending = {t for t in self.pending if t[0] != device}
+        self.down = {b for b in self.down if b[0] != device}
         for source in [s for s in self.touched if s[0] == device]:
             self.touched.discard(source)
         for source in [s for s in self.position if s[0] == device]:

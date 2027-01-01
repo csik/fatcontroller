@@ -37,6 +37,9 @@ lists. Run `check` after every change, and show the performer the output of
 `desk.fader.1..8 -> m8.volume.1..8` is short for eight routes. End a target with
 `as VOL` to choose what a small screen calls it, in up to 7 letters.
 
+`desk.fader.1 while desk.select.1 -> m8.resonance.1` applies only while that button
+is down, in place of whatever else the fader does.
+
 A source is a device and port. A target is a port, a name, or an action. Each
 target can have transforms after `|`, done from left to right:
 

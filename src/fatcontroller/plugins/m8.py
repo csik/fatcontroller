@@ -12,11 +12,11 @@ import time
 import mido
 
 from ..device import Device, DeviceInfo, Option, Port
-from .m8_screen import Lost, Screen, filter_is_on, read_cutoff, read_volumes
+from .m8_screen import Lost, Screen, read_filter, read_volumes
 
 PORT = 'M8'
-VOLUME_CC, CUTOFF_CC = 20, 102  # And the seven after each. These have no other meaning
-NO_FILTER = 'NOFLT'
+VOLUME_CC, CUTOFF_CC, RESONANCE_CC = 20, 102, 110  # And the seven after each. These have no other meaning
+NO_FILTER = 'NO FILT'
 ECHO = 0.5  # Seconds for our own change to appear on its screen
 
 
@@ -25,7 +25,7 @@ def to_cc(value: float) -> int:
 
 
 def instruments(settings: dict) -> dict[int, int]:
-    """Which instrument each track's cutoff belongs to."""
+    """Which instrument each track's filter belongs to."""
     words = settings.get('instruments', '').split()
     return {i: int(w, 16) for i, w in enumerate(words, 1) if w != '--'}
 
@@ -38,7 +38,8 @@ def controls(settings: dict) -> dict[str, int]:
     for track, number in tracks.items():
         first.setdefault(number, track)
     return {**{f'volume.{i}': VOLUME_CC + i - 1 for i in range(1, 9)},
-            **{f'cutoff.{t}': CUTOFF_CC + first[n] - 1 for t, n in tracks.items()}}
+            **{f'cutoff.{t}': CUTOFF_CC + first[n] - 1 for t, n in tracks.items()},
+            **{f'resonance.{t}': RESONANCE_CC + first[n] - 1 for t, n in tracks.items()}}
 
 
 def channel(settings: dict) -> int:
@@ -48,16 +49,19 @@ def channel(settings: dict) -> int:
 class M8(Device):
     info = DeviceInfo(
         name='Dirtywave M8',
-        description='Track volumes, and the filter cutoff of an instrument for each track.',
+        description='Track volumes, and the filter cutoff and resonance of an instrument '
+                    'for each track.',
         ports=(*(Port(f'volume.{i}', f'Track {i} volume', target=True, high=255,
                       readable=True, short='VOL', hexadecimal=True) for i in range(1, 9)),
                *(Port(f'cutoff.{i}', f'Track {i} cutoff', target=True, high=255,
-                      readable=True, short='CUTOFF', hexadecimal=True) for i in range(1, 9))),
+                      readable=True, short='CUTOFF', hexadecimal=True) for i in range(1, 9)),
+               *(Port(f'resonance.{i}', f'Track {i} resonance', target=True, high=255,
+                      readable=True, short='RES', hexadecimal=True) for i in range(1, 9))),
         quirks=(
             'Each setting needs a CC mapping in the M8 song. See docs/m8.md.',
             'To read its settings we flip through its pages, so its own keys should be '
             'left alone for a moment when a scene is loaded.',
-            'A cutoff belongs to an instrument, so tracks sharing one share its cutoff.',
+            'A filter belongs to an instrument, so tracks sharing one share its filter.',
             'CCs have 128 steps and the M8 has 256, so a fader moves in steps of two.',
             'Only one program can use its screen, so close m8c and the like.',
             'It does not follow the clock yet.'),
@@ -166,11 +170,12 @@ class Reader(threading.Thread):
             return {f'volume.{i}': v for i, v in read_volumes(rows).items()}
         if self.screen.page != 'INSTRUMENT':
             return {}
-        number, cutoff = self.screen.instrument, read_cutoff(rows)
-        if not filter_is_on(rows):
-            cutoff = NO_FILTER
-        return {f'cutoff.{t}': cutoff for t, n in self.tracks.items()
-                if n == number and cutoff is not None}
+        return self.filter_ports(self.screen.instrument, read_filter(rows))
+
+    def filter_ports(self, number, values) -> dict[str, int | str]:
+        cutoff, resonance = values or (NO_FILTER, NO_FILTER)
+        return {f'{kind}.{t}': value for t, n in self.tracks.items() if n == number
+                for kind, value in (('cutoff', cutoff), ('resonance', resonance))}
 
     def find(self, port_ids):
         """Answers for every port, whatever happens."""
@@ -181,22 +186,22 @@ class Reader(threading.Thread):
                 left.discard(port_id)
                 self.tell(port_id, native)
 
-        def found(number, value):
-            for track, n in self.tracks.items():
-                if n == number:
-                    answer(f'cutoff.{track}', NO_FILTER if value is None else value)
+        def found(number, values):
+            for port_id, value in self.filter_ports(number, values).items():
+                answer(port_id, value)
 
         for port_id in port_ids:
             kind, _, track = port_id.partition('.')
-            if kind == 'cutoff' and int(track) not in self.tracks:
+            if kind != 'volume' and int(track) not in self.tracks:
                 answer(port_id, NO_FILTER)
         try:
             if any(p.startswith('volume') for p in port_ids):
                 for i, value in self.screen.volumes().items():
                     answer(f'volume.{i}', value)
-            numbers = [n for t, n in self.tracks.items() if f'cutoff.{t}' in left]
+            numbers = [n for t, n in self.tracks.items()
+                       if left & {f'cutoff.{t}', f'resonance.{t}'}]
             if numbers:
-                self.screen.cutoffs(numbers, found)
+                self.screen.filters(numbers, found)
         except Lost as problem:
             print(f'M8: {problem}', file=sys.stderr)
         finally:
@@ -205,13 +210,13 @@ class Reader(threading.Thread):
 
 
 def main():
-    """Map the M8's volumes and cutoffs to the CCs we send."""
+    """Map the M8's volumes and filters to the CCs we send."""
     import argparse
     import glob
 
     from .m8_mapping import map_setting
 
-    p = argparse.ArgumentParser(description='Map the volumes and cutoffs in the song that is '
+    p = argparse.ArgumentParser(description='Map the volumes and filters in the song that is '
                                             'open on the M8. Save the song afterwards to keep '
                                             'them. Leave its keys alone meanwhile.')
     p.add_argument('instruments', nargs='?', default='-- -- -- -- -- -- -- --',
@@ -234,10 +239,11 @@ def main():
                     continue
                 done.add(cc)
                 kind, _, track = port_id.partition('.')
-                number = tracks.get(int(track)) if kind == 'cutoff' else None
+                number = tracks.get(int(track)) if kind != 'volume' else None
+                setting = 'CUTOFF' if kind == 'cutoff' else 'RES'
                 try:
                     value = map_setting(screen, output, channel(settings), cc,
-                                        int(track), number)
+                                        int(track), number, setting)
                     print(f'{port_id} is CC {cc}. Its value is {value:02X}', flush=True)
                 except Lost as problem:
                     failed.append(port_id)

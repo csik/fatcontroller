@@ -27,6 +27,10 @@ def route_sentences(engine: Engine) -> list[str]:
             targets.append(f'{r.target_name}{how}')
         until = _until(engine, source)
         lines.append(f'{label}: {" + ".join(targets)}{until}')
+        for r in engine.all_routes(source):
+            if r.held and r not in routes:
+                button = engine.patch.port(r.held).label
+                lines.append(f'{label} while {button} is down: {r.target_name}')
     return lines
 
 
@@ -50,14 +54,16 @@ def strips(engine: Engine) -> dict:
                 result[source] = Strip()
             else:
                 target = patch.port(lead.target)
+                words = lead.label or target.short or target.label[:7]
                 if lead.target in engine.off and lead.target not in engine.pending:
-                    result[source] = Strip(lead.target[0], engine.off[lead.target], color=RED)
+                    result[source] = Strip(lead.target[0], words, engine.off[lead.target],
+                                           color=RED, unusable=True)
                     continue
                 value = engine.values.get(lead.target)
                 if lead.target in engine.pending:
                     value = None  # What we have may be out of date
                 result[source] = Strip(
-                    lead.target[0], lead.label or target.short or target.label[:7],
+                    lead.target[0], words,
                     '...' if lead.target in engine.pending else
                     '--' if value is None else target.text(value), value,
                     COLORS[devices.index(lead.target[0]) % len(COLORS)])

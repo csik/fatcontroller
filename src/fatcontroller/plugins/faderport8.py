@@ -179,7 +179,8 @@ class FaderPort8(Device):
         if strip.menu:
             return {n: (text, INVERTED if n == strip.chosen else 0)
                     for n, text in enumerate(strip.menu)}
-        return {0: (strip.top, 0), 1: (strip.big, 0), 2: (strip.bottom, 0)}
+        return {0: (strip.top, 0), 1: (strip.big, INVERTED if strip.unusable else 0),
+                2: (strip.bottom, 0)}  # There is no strike-through
 
     def light(self, port_id, color):
         note = BUTTONS[port_id]

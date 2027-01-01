@@ -1,4 +1,5 @@
 # The FaderPort 8's faders are the M8's track volumes or its filter cutoffs.
+# In FAD, hold a Select button to make its fader the resonance instead.
 # Press Track to list the scenes on fader 8's screen, turn the wheel to pick
 # one, and press Read to load it. Press Track again to leave things as they are.
 title: M8 faders
@@ -14,6 +15,7 @@ scenes:
     - desk.fader.1..8 -> m8.volume.1..8 as VOL
   FAD:
     - desk.fader.1..8 -> m8.cutoff.1..8 as FAD
+    - desk.fader.1..8 while desk.select.1..8 -> m8.resonance.1..8 as RES
 
 chooser:
   open: desk.track

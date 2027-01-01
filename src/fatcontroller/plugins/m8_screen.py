@@ -27,16 +27,19 @@ def read_volumes(rows: dict[int, str]) -> dict[int, int]:
     return {i: int(v, 16) for i, v in enumerate(found, 1)} if len(found) == 8 else {}
 
 
-def read_cutoff(rows: dict[int, str]) -> int | None:
-    """Not every kind of instrument has one."""
+def read_setting(rows: dict[int, str], name: str) -> int | None:
+    """A setting from the text of an instrument's page."""
     for text in rows.values():
-        if match := re.search(r'\bCUTOFF +([0-9A-F]{2})\b', text):
+        if match := re.search(rf'\b{name} +([0-9A-F]{{2}})\b', text):
             return int(match[1], 16)
     return None
 
 
-def filter_is_on(rows: dict[int, str]) -> bool:
-    return any(re.search(r'\bFILTER +[0-9A-F]{2}(?!OFF)\S', text) for text in rows.values())
+def read_filter(rows: dict[int, str]) -> tuple[int, int] | None:
+    """Cutoff and resonance, or None if the filter is off or there isn't one."""
+    on = any(re.search(r'\bFILTER +[0-9A-F]{2}(?!OFF)\S', text) for text in rows.values())
+    values = read_setting(rows, 'CUTOFF'), read_setting(rows, 'RES')
+    return values if on and None not in values else None
 
 
 def page_name(title: str) -> str:
@@ -256,9 +259,10 @@ class Screen:
                 break
         raise Lost(f'could not show instrument {number:02X}')
 
-    def cutoffs(self, instruments, found=lambda number, value: None) -> dict[int, int | None]:
-        """Filter cutoffs by instrument, or None if its filter is off or missing. Visits each page, and goes back. Calls
-        `found` as soon as it has each one, as this takes a while."""
+    def filters(self, instruments, found=lambda number, values: None) -> dict:
+        """Cutoff and resonance by instrument, or None if its filter is off or
+        missing. Visits each page, and goes back. Calls `found` as soon as it has
+        each one, as this takes a while."""
         trail, values, first = [], {}, None
         try:
             self.go('INSTRUMENT', trail)
@@ -269,8 +273,7 @@ class Screen:
                 order.reverse()
             for number in order:
                 self.select(number)
-                rows = self.rows()
-                values[number] = read_cutoff(rows) if filter_is_on(rows) else None
+                values[number] = read_filter(self.rows())
                 found(number, values[number])
             return values
         finally:

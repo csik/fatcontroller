@@ -3,7 +3,7 @@ import re
 
 import mido
 
-from .m8_screen import (DOWN, LEFT, MIDDLE, OPTION, RIGHT, UP, VOLUMES, Lost, Screen, read_cutoff,
+from .m8_screen import (DOWN, LEFT, MIDDLE, OPTION, RIGHT, UP, VOLUMES, Lost, Screen, read_setting,
                         read_volumes)
 
 MESSAGE = 22  # The row where the M8 says what it has done
@@ -45,8 +45,8 @@ def move_to(screen: Screen, color: bytes, row: int, column: int):
 
 
 def map_setting(screen: Screen, output, channel: int, cc: int, track: int,
-                instrument: int | None) -> int:
-    """Map a track's volume, or the cutoff of an instrument if given one. Returns
+                instrument: int | None, name: str = 'CUTOFF') -> int:
+    """Map a track's volume, or a named setting of an instrument if given one. Returns
     the value afterwards, which should be within a step of what it was."""
     color = accent(screen)
     if instrument is None:
@@ -57,11 +57,11 @@ def map_setting(screen: Screen, output, channel: int, cc: int, track: int,
         screen.go('INSTRUMENT', [])
         screen.select(instrument)
         places = {y: m.start(1) for y, text in screen.rows().items()
-                  if (m := re.search(r'\bCUTOFF +([0-9A-F]{2})\b', text))}
+                  if (m := re.search(rf'\b{name} +([0-9A-F]{{2}})\b', text))}
         if not places:
-            raise Lost(f'instrument {instrument:02X} has no cutoff')
+            raise Lost(f'instrument {instrument:02X} has no {name}')
         row, column = next(iter(places.items()))
-        read = lambda: read_cutoff(screen.rows())
+        read = lambda: read_setting(screen.rows(), name)
     screen.wait(lambda: read() is not None, .5)
     before = read()
     if before is None:

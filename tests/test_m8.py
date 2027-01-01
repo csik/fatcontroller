@@ -4,7 +4,7 @@ import pytest
 
 from fatcontroller.plugins import m8
 from fatcontroller.plugins.m8_screen import (DOWN, LEFT, OPTION, RIGHT, SHIFT, UP, Lost, Screen,
-                                             read_cutoff, read_volumes)
+                                             read_filter, read_volumes)
 
 COLUMNS = ['SONG', 'CHAIN', 'PHRASE', 'INST', 'TABLE']
 
@@ -75,6 +75,7 @@ class FakePort:
         if self.at == 'INST' and self.number in self.values:
             rows[18] = ' FILTER  ' + ('00OFF' if self.number == 0x21 else '05LP>HP')
             rows[19] = f' CUTOFF  {self.values[self.number]:02X}'
+            rows[20] = ' RES     20'
         for y, text in rows.items():
             for x, char in enumerate(text.ljust(40)):
                 odd = self.at == 'SONG' and y == 5 and x == 1 + 3 * self.track
@@ -98,33 +99,33 @@ def started(**options):
 def test_captures_from_any_page_and_goes_back(at):
     screen, port = started(at=at)
     assert list(screen.volumes().values()) == [0xE0, 0xFF, 0xE0, 0xFF, 0xBB, 0xE0, 0xC0, 0xDB]
-    assert screen.cutoffs([1, 0x21, 0x50, 0x60]) \
-        == {1: 0x5F, 0x21: None, 0x50: 0xDB, 0x60: None}
+    assert screen.filters([1, 0x21, 0x50, 0x60]) \
+        == {1: (0x5F, 0x20), 0x21: None, 0x50: (0xDB, 0x20), 0x60: None}
     assert (port.at, port.number, port.track, port.keys) == (at, 5, 1, 0)
 
 
 def test_goes_round_an_empty_chain():
     screen, port = started(track=7)
-    assert screen.cutoffs([1]) == {1: 0x5F}
+    assert screen.filters([1]) == {1: (0x5F, 0x20)}
     assert (port.at, port.track) == ('SONG', 7)
 
 
 def test_never_presses_edit():
     screen, port = started(track=7)
-    screen.cutoffs([1, 0x50]), screen.volumes()
+    screen.filters([1, 0x50]), screen.volumes()
     assert not any(keys & 1 for keys in port.pressed)
 
 
 def test_an_empty_song_is_reported_and_left_as_it_was():
     screen, port = started(track=3, empty=range(1, 9))
     with pytest.raises(Lost):
-        screen.cutoffs([1])
+        screen.filters([1])
     assert port.at == 'SONG'
 
 
 def test_reading_other_pages_finds_nothing():
     assert read_volumes({12: '05 12 -- 00 -- -- -- -- --'}) == {}
-    assert read_cutoff({5: 'TYPE    MIDI OUT'}) is None
+    assert read_filter({5: 'TYPE    MIDI OUT'}) is None
 
 
 def test_tracks_sharing_an_instrument_share_a_cc():
@@ -137,9 +138,10 @@ def test_every_captured_port_gets_an_answer():
     said = []
     reader = m8.Reader('', {1: 1, 2: 0x60}, lambda *e: said.append(e), Screen('', FakePort()))
     reader.screen.start()
-    reader.find(('cutoff.1', 'cutoff.2', 'cutoff.8', 'volume.1'))
+    reader.find(('resonance.1', 'cutoff.1', 'cutoff.2', 'cutoff.8', 'volume.1'))
     assert dict((p, v) for _, p, v in said) == {
-        'cutoff.1': 0x5F / 255, 'cutoff.2': 'NOFLT', 'cutoff.8': 'NOFLT',
+        'resonance.1': 0x20 / 255, 'cutoff.1': 0x5F / 255,
+        'cutoff.2': 'NO FILT', 'cutoff.8': 'NO FILT',
         'volume.1': 0xE0 / 255}
     with pytest.raises(queue.Empty):
         reader.wanted.get_nowait()

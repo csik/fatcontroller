@@ -32,6 +32,7 @@ class Route:
     target_name: str
     transforms: tuple = ()
     label: str = ''  # For small screens
+    held: Address | None = None  # A button that has to be down
 
     def forward(self, x):
         for t in self.transforms:
@@ -277,7 +278,7 @@ class _Checker:
 
     def expand(self, line):
         """`a.1..8 -> b.1..8` is short for eight routes."""
-        pattern = r'(?<=\.)(\d+)\.\.(\d+)(?=\s*(?:->|[],|]|$|\s+as\s))'
+        pattern = r'(?<=\.)(\d+)\.\.(\d+)(?=\s*(?:->|[],|]|$|\s(?:as|while)\s))'
         ranges = [range(int(a), int(b) + 1) for a, b in re.findall(pattern, line)] \
             if isinstance(line, str) else []
         if not ranges:
@@ -298,7 +299,11 @@ class _Checker:
             self.problem(line, f'a route looks like "source -> target", not "{line}"')
             return
         left, right = (side.strip() for side in line.split('->'))
+        left, _, button = (part.strip() for part in left.partition(' while '))
         source = self.address(left, line)
+        held = self.address(button, line) if button else None
+        if held and self.result.port(held).kind is not Kind.BUTTON:
+            self.problem(line, f'"while" needs a button, and {button} is not one')
         if source and not self.result.port(source).source:
             self.problem(line, f'{left} only receives, so it cannot be a source')
             source = None
@@ -318,7 +323,7 @@ class _Checker:
                 elif source and self.result.port(source).kind is not Kind.BUTTON:
                     self.problem(line, f'"{name}" needs a button, and {left} is not one')
                 elif source:
-                    yield Route(source, action, name)
+                    yield Route(source, action, name, held=held)
                 continue
             target = self.address(name, line)
             if not target:
@@ -340,7 +345,7 @@ class _Checker:
                 self.problem(line, str(error))
                 continue
             if source:
-                yield Route(source, target, name, chain, label)
+                yield Route(source, target, name, chain, label, held)
 
     def action(self, text, where=None) -> Action | None:
         if text in _PLAIN_VERBS:

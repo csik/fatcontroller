@@ -122,11 +122,40 @@ def test_losing_the_device_while_waiting(rig):
 
 
 def test_target_without_effect_says_why_and_its_fader_rests(rig):
-    rig.learned(('m8', 'volume.1'), 'NOFLT')
+    rig.learned(('m8', 'volume.1'), 'NO FILT')
     rig.sent.clear()
     strip = describe.strips(rig)[F1]
-    assert (strip.top, strip.big, strip.color) == ('m8', 'NOFLT', describe.RED)
+    assert (strip.big, strip.bottom, strip.color, strip.unusable) \
+        == ('VOL', 'NO FILT', describe.RED, True)
     rig.control(F1, .2)
     assert rig.sent == []
     rig.learned(('m8', 'volume.1'), .7)     # It was switched on, so it works again
     assert rig.sent == [(F1, .7)] and describe.strips(rig)[F1].big == 'VOL'
+
+
+def test_fader_does_something_else_while_a_button_is_down():
+    sent, asked, other = [], [], ('d', 'read')
+    text = TEXT.replace('as FAD"', 'as FAD", "d.fader.1 while d.read -> m8.cutoff.2 as RES"') \
+        .replace('scenes:', 'start: FAD\nscenes:')
+    e = Engine(patch.parse(text, PLUGINS), lambda a, v: sent.append((a, v)),
+               capture=lambda t: asked.extend(t))
+    e.connected('d'), e.connected('m8')
+    assert asked == [('m8', 'cutoff.1'), ('m8', 'cutoff.2')]   # Both, before it's pressed
+    e.learned(('m8', 'cutoff.1'), .2), e.learned(('m8', 'cutoff.2'), .7)
+    sent.clear()
+    e.button(other, True)
+    assert sent == [(F1, .7)] and describe.strips(e)[F1].big == 'RES'
+    e.control(F1, .8)
+    assert (('m8', 'cutoff.2'), .8) in sent and e.values['m8', 'cutoff.1'] == .2
+    e.touch(F1, True)
+    sent.clear()
+    e.button(other, False)                  # Let go of the button before the fader
+    e.control(F1, .81)
+    assert sent == [] and describe.strips(e)[F1].big == 'FAD'
+    e.touch(F1, False)
+    assert sent == [(F1, .2)]
+
+
+def test_while_needs_a_button():
+    with pytest.raises(patch.PatchError, match='needs a button'):
+        patch.parse(TEXT.replace('1..2 -> m8.cutoff', '1..2 while d.wheel -> m8.cutoff'), PLUGINS)
