@@ -39,7 +39,8 @@ cue sheets all use it, so they can't disagree.
   has its own process that follows it. Opening, closing or listing ports can
   block for 2 seconds when a device is unplugged, so one device's trouble must
   never hold up another, and the watcher needs its own process too.
-- **Anything a performer touches needs real-time priority**, not only the clock.
+- **Anything a performer touches should get real-time priority**, not only the
+  clock. This is a precaution: see experiment 2.
 - **Devices rejoin according to their mode.** An M8 in live mode resumes from
   where it stalled, keeping the performer's choice of tracks. In song playback it
   jumps to the current position. If the mode is unknown, it resumes.

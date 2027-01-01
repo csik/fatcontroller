@@ -39,10 +39,14 @@ judged the sound. Times are from the log.
 
 The M8's clock ran for 42 minutes, from 19:01 to 19:42, with no tick over 1 ms late, other
 than while the M8 was unplugged. From 19:30 the ordinary loop that drives the
-FP8 was held up 75 times by more than 60 ms, and once by 287 ms. The
-Mac was busy at the time (15 minute load average 9), which is the likely cause
-but is not proven. So real-time priority is needed for anything a performer
-touches, not only for the clock.
+FP8 was held up 75 times by more than 60 ms, and once by 287 ms.
+
+The cause is not known. The Mac was busy at the time (15 minute load average 9),
+but running twice as many busy processes as there are cores did not reproduce it:
+over about 25 s of play, the worst gap was 25 ms with normal priority and 38 ms with
+real-time priority. Other candidates are macOS slowing down background programs,
+or the low battery (12% shortly afterwards). The FP8 loop now uses real-time
+priority as a precaution, which has not been shown to help.
 
 ## Still to do
 

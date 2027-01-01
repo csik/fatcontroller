@@ -202,7 +202,10 @@ def main():
                    help='how the M8 comes back. Play always restarts it.')
     p.add_argument('--bpm', type=float, default=120)
     p.add_argument('--minutes', type=float, default=30, help='give up after this long')
-    p.add_argument('--log', type=Path, default=Path('recordings/replug.jsonl'))
+    p.add_argument('--no-realtime', action='store_true',
+                   help='use normal scheduling for the FP8, for comparison')
+    p.add_argument('--log', type=Path,
+                   default=Path(time.strftime('recordings/replug-%m%d-%H%M%S.jsonl')))
     a = p.parse_args()
 
     a.log.parent.mkdir(parents=True, exist_ok=True)
@@ -237,6 +240,8 @@ def main():
     fp8 = FP8()
     devices = [Watched('FP8', a.fp8), Watched('M8', a.m8)]
     seen, playing, worst, next_alive, has_serial = None, False, 0, 0, False
+    if not a.no_realtime:
+        go_realtime(0.02)
     last_loop, worst_gap = time.monotonic(), 0
     slept = time.time() - time.monotonic()
     for strip, title in enumerate(('FP8', 'M8', 'Clock', 'Bar')):
