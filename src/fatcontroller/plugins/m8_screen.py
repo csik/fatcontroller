@@ -6,6 +6,7 @@ only sends characters that have changed, so we keep a copy of the whole screen.
 `EDIT` changes the song, so nothing here ever presses it.
 """
 import re
+import threading
 import time
 
 import serial
@@ -49,13 +50,16 @@ def page_name(title: str) -> str:
 
 
 class Screen:
-    """Not for use by several threads at once."""
+    """Not for use by several threads at once, except for `option_up`."""
 
     def __init__(self, path: str, port=None):
         self.port = port or serial.Serial(path, 115200, timeout=.005, write_timeout=1,
                                           exclusive=True)
         self.buffer, self.escaped = bytearray(), False
         self.cells: dict[tuple[int, int], tuple[str, bytes, bytes]] = {}
+        # Hold this while sending CCs. One that arrives while OPTION is down gets
+        # mapped to whatever the cursor is on
+        self.option_up = threading.Lock()
         self.version = 0  # Goes up when the text changes
 
     def start(self):
@@ -147,6 +151,14 @@ class Screen:
 
     def press(self, key: int, with_key: int = 0):
         """The M8 misses an arrow pressed at the same moment as its shift key."""
+        if with_key & OPTION:
+            with self.option_up:
+                self.pump(.01)  # For the last CC to arrive
+                self._press(key, with_key)
+        else:
+            self._press(key, with_key)
+
+    def _press(self, key: int, with_key: int):
         if with_key:
             self.hold(with_key, .02)
         self.hold(with_key | key, .05)

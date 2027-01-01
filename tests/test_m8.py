@@ -145,3 +145,18 @@ def test_every_captured_port_gets_an_answer():
         'volume.1': 0xE0 / 255}
     with pytest.raises(queue.Empty):
         reader.wanted.get_nowait()
+
+
+def test_no_cc_is_sent_while_option_is_down():
+    """The M8 would map it to whatever the cursor is on."""
+    screen, port = started()
+    seen, write = [], port.write
+
+    def spy(data):
+        if data[:1] == b'C' and data[1] & OPTION:
+            seen.append(screen.option_up.locked())
+        write(data)
+
+    port.write = spy
+    screen.filters([1, 0x21])
+    assert seen and all(seen) and not screen.option_up.locked()

@@ -105,9 +105,11 @@ class M8(Device):
 
     def send(self, port_id, value):
         if port_id in self.ccs:
-            self.reader.sent[port_id] = time.perf_counter()
-            self.output.send(mido.Message('control_change', channel=self.channel,
-                                          control=self.ccs[port_id], value=to_cc(value)))
+            with self.reader.screen.option_up:  # A wait of a tenth of a second at most
+                self.reader.sent[port_id] = time.perf_counter()
+                self.output.send(mido.Message(
+                    'control_change', channel=self.channel, control=self.ccs[port_id],
+                    value=to_cc(value)))
 
     def capture(self, port_ids):
         self.reader.wanted.put(port_ids)
