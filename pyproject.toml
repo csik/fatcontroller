@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fatcontroller"
+version = "0.1.0"
+description = "A modular framework for performing with a changing collection of music hardware"
+readme = "README.md"
+license = "GPL-3.0-only"
+requires-python = ">=3.11"
+dependencies = ["PyYAML>=6"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+fatcontroller = "fatcontroller.cli:main"
+
+[project.entry-points."fatcontroller.devices"]
+fake-controller = "fatcontroller.fakes:FakeController"
+fake-knobs = "fatcontroller.fakes:FakeKnobs"
+fake-synth = "fatcontroller.fakes:FakeSynth"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

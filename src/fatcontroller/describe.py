@@ -1,0 +1,73 @@
+"""Say what is connected, in plain sentences.
+
+Screens, scribble strips and cue sheets should all get their words from here, so
+that they can't disagree with each other or with the patch.
+"""
+from .engine import Engine
+from .patch import Action, Cue, Patch
+
+
+def route_sentences(engine: Engine) -> list[str]:
+    """One sentence for each control that does something now."""
+    lines = []
+    for source in engine.sources():
+        routes = engine.routes(source)
+        if not routes:
+            continue
+        label = engine.patch.port(source).label
+        targets = []
+        for r in routes:
+            how = f' ({", ".join(t.text for t in r.transforms)})' if r.transforms else ''
+            targets.append(f'{r.target_name}{how}')
+        until = _until(engine, source)
+        lines.append(f'{label}: {" + ".join(targets)}{until}')
+    return lines
+
+
+def _until(engine: Engine, source) -> str:
+    """When the next change to this control is due."""
+    now, stack = engine.routes(source), engine.stack
+    try:
+        for cue in engine.patch.cues[engine.next_cue:]:
+            for action in cue.actions:
+                engine.stack = engine.after(engine.stack, action)
+            if engine.routes(source) != now:
+                return ', until ' + (f'bar {cue.bar}' if cue.bar else 'you press go')
+    finally:
+        engine.stack = stack
+    return ''
+
+
+def cue_words(cue: Cue) -> str:
+    when = f'Bar {cue.bar}' if cue.bar else 'On go'
+    return f'{when}: {", ".join(map(str, cue.actions))}'
+
+
+def cue_sheet(patch: Patch) -> str:
+    """The whole patch on a page."""
+    engine = Engine(patch, lambda address, value: None)
+    lines = [patch.title or 'Untitled', f'{patch.bpm:g} bpm', '']
+    for name, info in patch.devices.items():
+        lines.append(f'{name}: {info.name}'
+                     + (' (optional)' if name in patch.optional else ''))
+    previous = []
+    for cue in (None, *patch.cues):
+        if cue:
+            engine.go()
+        sentences = route_sentences(engine)
+        lines += ['', cue_words(cue) if cue else f'Start: {patch.start}']
+        lines += [f'  {s}' for s in sentences if s not in previous] or ['  (no change)']
+        previous = sentences
+    return '\n'.join(lines)
+
+
+def devices_as_data(plugins) -> list[dict]:
+    """Everything an LLM needs to write a patch."""
+    return [{
+        'plugin': name, 'name': info.name, 'description': info.description,
+        'quirks': list(info.quirks),
+        'ports': [{
+            'id': p.id, 'label': p.label, 'kind': p.kind.value,
+            'use_as': [w for w, yes in (('source', p.source), ('target', p.target)) if yes],
+            'range': [p.low, p.high], 'unit': p.unit.strip(), 'motorized': p.motorized,
+        } for p in info.ports]} for name, info in sorted(plugins.items())]

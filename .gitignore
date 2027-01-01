@@ -4,3 +4,5 @@ __pycache__/
 .DS_Store
 # Local recordings and results; songs and sets stay out of this public repo.
 recordings/
+*.egg-info/
+.pytest_cache/

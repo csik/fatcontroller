@@ -11,7 +11,7 @@ This is the agreed starting point. Experiments may change it.
 - **Scene**: a named layer of routes. Removing it restores what was underneath.
 - **Cue**: when scenes change: by bar, by button or by hand.
 
-An illustration of the patch format, which is not final:
+The idea, in short. [Writing patches](patches.md) has the real format:
 
 ```yaml
 scenes:

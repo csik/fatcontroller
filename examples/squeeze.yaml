@@ -1,0 +1,36 @@
+# One fader is the volume, takes over three filters for 16 bars, then goes back
+# to being the volume. It uses fake devices, so anyone can try it.
+title: Squeeze
+bpm: 120
+
+devices:
+  desk: fake-controller
+  m8: fake-synth
+  reface:
+    plugin: fake-synth
+    optional: yes
+
+names:
+  volume: m8.volume
+  bass cutoff: m8.cutoff
+  lead resonance: m8.resonance
+  reface cutoff: reface.cutoff
+
+values:
+  volume: 80%
+  bass cutoff: 50%
+
+scenes:
+  base:
+    - desk.fader.1 -> volume
+    - desk.button.1 -> toggle squeeze
+    - desk.button.7 -> next cue
+    - desk.button.8 -> panic
+  squeeze:
+    - desk.fader.1 -> [bass cutoff, lead resonance | invert, reface cutoff | scale 20..90]
+
+cues:
+  - at: bar 33
+    push: squeeze
+  - at: bar 49
+    pop: squeeze
